@@ -50,7 +50,7 @@ Two-dot (`A..B`) is not offered in v1.
 - **Open in** *This tab* or *New tab*. *This tab* needs a focused terminal
   pane and is the default when it is the tab's only pane (a split only divides
   that pane); otherwise *New tab* is the default.
-  - This tab: rename the tab, split the focused terminal's pane with the
+  - This tab: keep the tab's title, split the focused terminal's pane with the
     review mod, swap so the review is on top. The terminal (and whatever runs
     in it) becomes the chat area.
   - New tab: `tab.new { space, folder: repo, name }` starts a **plain shell**

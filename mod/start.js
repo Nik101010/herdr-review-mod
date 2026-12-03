@@ -105,7 +105,6 @@ export default class StartDialog {
         let tab, terminal, below;
         if (this.target === "this") {
           ({ tab, terminal, pane: below } = this.here);
-          await app("tab.rename", { id: tab, name });
         } else {
           // A plain shell: the reviewer decides which agent to start in it.
           const shell = await app("tab.new", { space: this.space.id, folder: this.root, name });
@@ -183,7 +182,7 @@ export default class StartDialog {
           .child(this.choice(t, "target", "this", "This tab", Boolean(this.here)))
           .child(this.choice(t, "target", "new", "New tab")))
         .child(div().text_size(11).text_color(t.dim).child(this.target === "this"
-          ? "Your terminal moves below the review; the tab is renamed."
+          ? "Your terminal moves below the review."
           : this.here ? "A new tab with a shell in the repo folder." : "A new tab with a shell in the repo folder. (This tab needs a focused terminal.)")))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
