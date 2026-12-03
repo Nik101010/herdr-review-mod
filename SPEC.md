@@ -153,11 +153,19 @@ terminal), whatever runs there.
 
 ## Notes
 
-- Add a note on a line or selected range (right-click → *Add note*, or a
-  button on the selection). A small input dialog asks for the note text.
-- Edit and delete notes from the diff view.
+- Add a note on a line or selected range: *Add note* on the selection bar opens
+  an editor in place (⌘↩ saves, Esc cancels).
+- Noted lines get a marker in the gutter, coloured by status (note: accent,
+  drafted: yellow, posted: green); the file list shows a note count per file.
+- Selecting a noted line shows its notes (status, Note, Comment if drafted)
+  above the selection bar, with *Edit* and *Delete*.
+- When line numbers drift (local edits), a note is shown where its code
+  excerpt now is (the nearest match); the file itself isn't rewritten.
+- The header shows the note count and *Review file → chat*, which pastes the
+  review file's path into the chat.
 - The mod re-reads the review file when it changes, so edits made by the agent
-  (status, Comment, edited Note) show up.
+  (status, Comment, edited Note) show up. Writes re-read first and retry if the
+  file changed meanwhile.
 
 ## Review file
 

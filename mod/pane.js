@@ -1,10 +1,11 @@
 // The review pane: file list and side-by-side diff, above the chat terminal.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle, TextareaState, Textarea } from "gpui-base";
 import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
+import { reviewPath, readReview, parseReview, addNote, editNote, deleteNote } from "./notes.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -19,6 +20,9 @@ const REMOTE_POLL = 10000;
 
 // Diff rows are 1.8 lines tall; a code character is about 0.62 em wide.
 const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 0.62;
+
+// Marker colours by note status.
+const STATUS = { note: "accent", drafted: "ansi3", posted: "ansi2" };
 
 const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T", "ansi3"], U: ["U", "ansi2"] };
 
@@ -44,6 +48,9 @@ export default class ReviewPane {
     this.scroll = VirtualListScrollHandle.new(); // the diff's vertical position
     this.sel = null; // selected lines: { side: 0 old | 1 new, from, to } as row indexes
     this.selecting = false; // while the mouse is down on the diff
+    this.notes = []; // parsed sections of the review file
+    this.reviewText = null; // the review file as last read; null: none yet
+    this.editor = null; // { note?: the edited note, side, from, to, code, state, error, saving }
     this.closed = false;
     this.refresh(cx);
     this.follow(cx);
@@ -52,6 +59,7 @@ export default class ReviewPane {
   close() {
     this.closed = true;
     this.watch?.cancel();
+    this.editor?.state.release();
   }
 
   refresh(cx) {
@@ -61,6 +69,7 @@ export default class ReviewPane {
       do {
         this.again = false;
         try {
+          await this.loadNotes();
           const files = await changedFiles(this.review);
           this.limited = files.length > MAX_FILES;
           this.files = files.slice(0, MAX_FILES);
@@ -78,8 +87,18 @@ export default class ReviewPane {
     });
   }
 
+  // The review file changes with the mod's writes and the agent's edits.
+  async loadNotes() {
+    try {
+      const text = await readReview(this.review);
+      if (text !== this.reviewText) { this.reviewText = text; this.notes = parseReview(text); }
+      this.notesError = "";
+    } catch (e) { this.notesError = String(e.message ?? e); }
+  }
+
   select(path, cx) {
     if (this.selected !== path) {
+      this.closeEditor();
       this.selected = path; this.diff = null; this.x = [0, 0]; this.sel = null;
       this.scroll.scroll_to_item(0);
     }
@@ -97,7 +116,8 @@ export default class ReviewPane {
       try {
         const d = await loadDiff(this.review, file, dark);
         if (seq !== this.diffSeq || this.closed) return;
-        this.diff = { path: file.path, ...d };
+        const plain = (lines) => lines.map((spans) => spans.map((s) => s.text).join(""));
+        this.diff = { path: file.path, ...d, text: [plain(d.old), plain(d.new)] };
         this.diffError = "";
       } catch (e) {
         if (seq !== this.diffSeq || this.closed) return;
@@ -207,14 +227,94 @@ export default class ReviewPane {
     return out;
   }
 
+  // The selected lines' text on their side.
+  selectedCode(lines) {
+    return lines.map((n) => this.diff.text[this.sel.side][n - 1]).join("\n");
+  }
+
   sendSelection(cx) {
     const term = this.terminal(), lines = this.selectedLines();
     if (!term || !lines.length) return;
-    const side = this.sel.side, text = side === 0 ? this.diff.old : this.diff.new;
-    const code = lines.map((n) => text[n - 1].map((s) => s.text).join("")).join("\n");
-    const ref = reference(this.diff.path, side, lines[0], lines.at(-1), code);
+    const ref = reference(this.diff.path, this.sel.side, lines[0], lines.at(-1), this.selectedCode(lines));
     this.sel = null;
     cx.spawn(async (cx) => { await pasteInto(term.terminal, ref, cx); });
+  }
+
+  sendReviewFile(cx) {
+    const term = this.terminal();
+    if (term) cx.spawn(async (cx) => { await pasteInto(term.terminal, `${reviewPath(this.review)} `, cx); });
+  }
+
+  // Where the open file's notes show, per side: [{ note, from, to }]. Line
+  // numbers drift while you edit (local mode): then a note follows its code.
+  placed() {
+    const d = this.diff;
+    if (this.placedFor?.diff === d && this.placedFor.notes === this.notes) return this.placedFor.sides;
+    const sides = [[], []];
+    for (const note of this.notes) {
+      if (note.path !== d.path) continue;
+      const lines = d.text[note.side], code = note.code;
+      const at = (s) => code.every((c, k) => lines[s - 1 + k] === c);
+      let from = note.from;
+      if (code.length && !at(from)) {
+        let best = null;
+        for (let s = 1; s + code.length - 1 <= lines.length; s++) {
+          if (at(s) && (best === null || Math.abs(s - note.from) < Math.abs(best - note.from))) best = s;
+        }
+        from = best ?? from;
+      }
+      sides[note.side].push({ note, from, to: from + (note.to - note.from) });
+    }
+    this.placedFor = { diff: d, notes: this.notes, sides };
+    return sides;
+  }
+
+  // Notes touching the selected lines.
+  selectedNotes() {
+    const lines = this.selectedLines();
+    if (!lines.length) return [];
+    const lo = lines[0], hi = lines.at(-1);
+    return this.placed()[this.sel.side].filter((p) => p.from <= hi && p.to >= lo);
+  }
+
+  openEditor(target, cx) {
+    this.closeEditor();
+    const state = TextareaState.new({ value: target.note?.note ?? "", placeholder: "Note for the agent…" });
+    state.set_auto_grow(3, 10);
+    state.on("submit", (_e, cx) => this.saveNote(cx));
+    this.editor = { ...target, state, error: "", saving: false };
+    state.focus();
+    cx.timer.after(100, () => state.focus());
+  }
+
+  closeEditor() {
+    this.editor?.state.release();
+    this.editor = null;
+  }
+
+  saveNote(cx) {
+    const ed = this.editor;
+    if (!ed || ed.saving) return;
+    const text = ed.state.value().trim();
+    if (!text) { ed.error = "Write a note first."; cx.notify(); return; }
+    ed.saving = true;
+    cx.spawn(async (cx) => {
+      try {
+        if (ed.note) await editNote(this.review, ed.note, text);
+        else await addNote(this.review, { path: ed.path, side: ed.side, from: ed.from, to: ed.to, code: ed.code, note: text });
+        await this.loadNotes();
+        if (this.editor === ed) { this.closeEditor(); this.sel = null; }
+      } catch (e) { ed.error = String(e.message ?? e); ed.saving = false; }
+      if (!this.closed) cx.notify();
+    });
+  }
+
+  removeNote(note, cx) {
+    cx.spawn(async (cx) => {
+      try { await deleteNote(this.review, note); await this.loadNotes(); this.notesError = ""; }
+      catch (e) { this.notesError = String(e.message ?? e); }
+      if (!this.closed) cx.notify();
+    });
   }
 
   fileRow(row, t) {
@@ -234,13 +334,17 @@ export default class ReviewPane {
       .on_click((_e, cx) => { this.select(f.path, cx); cx.notify(); })
       .child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[color]).child(letter))
       .child(div().flex_1().min_w(0).truncate().text_color(f.kind === "D" ? t.muted : t.foreground).child(row.label))
+      .when(row.notes > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.accent).child(`● ${row.notes}`)))
       .when(f.binary, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child("bin")))
       .when(!f.binary && f.add > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi2).child(`+${f.add}`)))
       .when(!f.binary && f.del > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi1).child(`−${f.del}`)));
   }
 
   fileList(t, width) {
-    const rows = this.files ? treeRows(this.files, this.collapsed) : [];
+    const counts = new Map();
+    for (const n of this.notes) counts.set(n.path, (counts.get(n.path) ?? 0) + 1);
+    const rows = (this.files ? treeRows(this.files, this.collapsed) : [])
+      .map((row) => row.type === "file" ? { ...row, notes: counts.get(row.file.path) ?? 0 } : row);
     const note = this.files === null ? "Loading…" : this.error || (this.files.length ? "" : "No changes.");
     return v_flex().w(width).flex_none().h_full().min_w(0).overflow_hidden().bg(t.surface)
       .child(div().relative().flex_1().min_h(0)
@@ -252,8 +356,11 @@ export default class ReviewPane {
   }
 
   // One side of a row: line number, then the code shifted by that side's scroll.
-  cell(spans, number, which, tint, gutter, width, t) {
-    const num = div().w(gutter).flex_none().h_full().pr(8).text_right().text_color(t.dim).child(number ? String(number) : "");
+  // mark: the colour of a note on this line, or null.
+  cell(spans, number, which, tint, mark, gutter, width, t) {
+    const num = h_flex().w(gutter).flex_none().h_full()
+      .child(div().w(3).h_full().flex_none().when(Boolean(mark), (el) => el.bg(mark)))
+      .child(div().flex_1().pr(8).text_right().text_color(mark ?? t.dim).child(number ? String(number) : ""));
     const box = h_flex().w(width).flex_none().h_full().overflow_hidden();
     if (!number) return box.child(num).child(div().flex_1().h_full().bg(t.raised + "60"));
     return box.when(tint, (el) => el.bg(tint)).child(num)
@@ -269,7 +376,7 @@ export default class ReviewPane {
 
   // What the selection refers to, and what to do with it.
   selectionBar(t, size) {
-    const lines = this.selectedLines(), side = this.sel.side;
+    const lines = this.sel ? this.selectedLines() : [], side = this.editor?.side ?? this.sel.side;
     const label = !lines.length ? "No lines on this side"
       : `${this.diff.path}:${lines[0]}${lines.length > 1 ? `-${lines.at(-1)}` : ""}${side === 0 ? " (old)" : ""}`;
     const button = (id, text, action, enabled = true) => div().id(id).px(8).py(2).rounded(5).text_size(12)
@@ -277,15 +384,48 @@ export default class ReviewPane {
       .when(!enabled, (el) => el.bg(t.raised).text_color(t.dim))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (enabled) action(cx); cx.notify(); })
       .child(text);
-    return h_flex().absolute().bottom(12).left((side ? size.old + HANDLE : 0) + 12).gap(8).items_center()
-      .px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
+    const quiet = (id, text, action) => div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); })
+      .child(text);
+    const sideWidth = side ? size.new : size.old;
+    const card = () => v_flex().gap(6).px(10).py(8).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md();
+    const ed = this.editor;
+    const bar = ed ? null : h_flex().gap(8).items_center().px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
+      .child(div().text_color(t.foreground).max_w(Math.max(120, sideWidth - 330)).truncate().child(label))
+      .child(button("sel-send", "Send to chat", (cx) => this.sendSelection(cx), lines.length > 0 && Boolean(this.terminal())))
+      .child(button("sel-note", "Add note", (cx) => this.openEditor({ path: this.diff.path, side, from: lines[0], to: lines.at(-1), code: this.selectedCode(lines) }, cx), lines.length > 0))
+      .child(quiet("sel-clear", "✕", () => { this.sel = null; }));
+    const noteCard = ({ note }, k) => card().id(`note-${k}`)
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(10).font_semibold().text_color(t[STATUS[note.status] ?? "dim"]).child(note.status))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim)
+          .child(`${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`))
+        .child(quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)))
+        .child(quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx))))
+      .child(div().text_color(t.foreground).child(note.note || "—"))
+      .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
+    const editor = ed && card()
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { this.closeEditor(); cx.stop_propagation(); cx.notify(); }
+        else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.saveNote(cx); cx.stop_propagation(); }
+      })
+      .child(div().text_color(t.dim).truncate()
+        .child(ed.note ? `Edit note · ${ed.note.path}:${ed.note.from}${ed.note.to > ed.note.from ? `-${ed.note.to}` : ""}` : `New note · ${label}`))
+      .child(Textarea.new(ed.state).w_full().px(8).py(6).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
+      .when(Boolean(ed.error), (el) => el.child(div().text_color(t.blocked).child(ed.error)))
+      .child(h_flex().gap(8).items_center().justify_end()
+        .child(div().text_color(t.dim).text_size(11).child("⌘↩ save · Esc cancel"))
+        .child(quiet("note-cancel", "Cancel", () => this.closeEditor()))
+        .child(button("note-save", ed.saving ? "Saving…" : "Save", (cx) => this.saveNote(cx), !ed.saving)));
+    const notes = ed ? [] : this.selectedNotes();
+    return v_flex().id("sel-panel").absolute().bottom(12).left((side ? size.old + HANDLE : 0) + 12)
+      .w(Math.max(200, Math.min(560, sideWidth - 24))).gap(6).items_start()
       .font_family(settings().ui_font ?? "Geist").text_size(12)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(div().text_color(t.foreground).max_w(Math.max(120, (side ? size.new : size.old) - 260)).truncate().child(label))
-      .child(button("sel-send", "Send to chat", (cx) => this.sendSelection(cx), lines.length > 0 && Boolean(this.terminal())))
-      .child(div().id("sel-clear").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.sel = null; cx.notify(); })
-        .child("✕"));
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+      .children(notes.map((p, k) => noteCard(p, k).w_full()))
+      .when(Boolean(editor), (el) => el.child(editor.w_full()))
+      .when(Boolean(bar), (el) => el.child(bar));
   }
 
   diffView(t, size) {
@@ -304,10 +444,15 @@ export default class ReviewPane {
     const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${d.path}`;
     const sel = this.sel, lo = sel ? Math.min(sel.from, sel.to) : -1, hi = sel ? Math.max(sel.from, sel.to) : -1;
     const picked = (i, side) => sel?.side === side && i >= lo && i <= hi;
+    const placed = this.placed(), mark = (side, n) => {
+      if (!n) return null;
+      const p = placed[side].find((p) => n >= p.from && n <= p.to);
+      return p ? t[STATUS[p.note.status] ?? "dim"] : null;
+    };
     const row = (r, i) => h_flex().w_full().h_full()
-      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, picked(i, 0) && r.o ? t.selection : r.kind === "del" || r.kind === "change" ? red : null, gutter, size.old, t))
+      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, picked(i, 0) && r.o ? t.selection : r.kind === "del" || r.kind === "change" ? red : null, mark(0, r.o), gutter, size.old, t))
       .child(div().w(HANDLE).h_full().flex_none())
-      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, picked(i, 1) && r.n ? t.selection : r.kind === "add" || r.kind === "change" ? green : null, gutter, size.new, t));
+      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, picked(i, 1) && r.n ? t.selection : r.kind === "add" || r.kind === "change" ? green : null, mark(1, r.n), gutter, size.new, t));
     const bar = (which) => {
       const column = columns[which];
       if (!maxX[which] || !column) return null;
@@ -320,6 +465,7 @@ export default class ReviewPane {
       // Press selects a line on the side under the pointer; drag extends it,
       // shift-press extends the current selection.
       .on_mouse_down("left", (e, cx) => {
+        if (this.editor) return; // the note being written keeps its lines
         const zoom = settings().zoom ?? 1, x = (e.local_position?.x ?? 0) / zoom, y = (e.local_position?.y ?? 0) / zoom;
         const side = x < size.old + HANDLE / 2 ? 0 : 1, row = this.rowAt(y);
         if (e.modifiers?.shift && this.sel?.side === side) this.sel.to = row;
@@ -340,7 +486,7 @@ export default class ReviewPane {
         (range) => d.rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
       .children([bar(0), bar(1)].filter(Boolean))
-      .when(Boolean(sel) && !this.selecting, (el) => el.child(this.selectionBar(t, size)))
+      .when((Boolean(sel) && !this.selecting) || Boolean(this.editor), (el) => el.child(this.selectionBar(t, size)))
       // The old|new divider lies over the rows, so it works wherever you grab it.
       .child(div().absolute().top(0).bottom(0).left(size.old)
         .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; })));
@@ -364,9 +510,15 @@ export default class ReviewPane {
         .child(div().text_color(t.dim).child(`${files.length} files`))
         .when(add > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${add}`)))
         .when(del > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${del}`)))
+        .when(this.notes.length > 0, (el) => el.child(div().text_color(t.accent).child(`${this.notes.length} note${this.notes.length === 1 ? "" : "s"}`)))
+        .when(Boolean(this.notesError), (el) => el.child(div().text_color(t.blocked).truncate().child(this.notesError)))
         .when(Boolean(this.diff?.plain), (el) => el.child(div().text_color(t.blocked)
           .child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo")))
         .child(div().flex_1())
+        .when(this.reviewText !== null && Boolean(term), (el) => el.child(div().id("review-file").flex_none().px(8).py(2).rounded(5).cursor_pointer()
+          .text_color(t.muted).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.sendReviewFile(cx))
+          .child("Review file → chat")))
         .child(div().text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`)))
       .child(h_flex().id("review-body").flex_1().min_h(0).overflow_hidden()
         .on_window_mouse_move((e, cx) => {
