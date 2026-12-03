@@ -21,8 +21,10 @@ const REMOTE_POLL = 10000;
 // Diff rows are 1.8 lines tall; a code character is about 0.62 em wide.
 const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 0.62;
 
-// Marker colours by note status.
+// Marker colours by note status, least advanced first.
 const STATUS = { note: "accent", drafted: "ansi3", posted: "ansi2" };
+const ORDER = Object.keys(STATUS);
+const rank = (status) => { const i = ORDER.indexOf(status); return i < 0 ? -1 : i; };
 
 const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T", "ansi3"], U: ["U", "ansi2"] };
 
@@ -49,6 +51,7 @@ export default class ReviewPane {
     this.sel = null; // selected lines: { side: 0 old | 1 new, from, to } as row indexes
     this.selecting = false; // while the mouse is down on the diff
     this.notes = []; // parsed sections of the review file
+    this.fields = {}; // the review file header's `- key: value` lines
     this.reviewText = null; // the review file as last read; null: none yet
     this.editor = null; // { note?: the edited note, side, from, to, code, state, error, saving }
     this.closed = false;
@@ -101,7 +104,7 @@ export default class ReviewPane {
   async loadNotes() {
     try {
       const text = await readReview(this.review);
-      if (text !== this.reviewText) { this.reviewText = text; this.notes = parseReview(text); }
+      if (text !== this.reviewText) { this.reviewText = text; ({ notes: this.notes, fields: this.fields } = parseReview(text)); }
       this.notesError = "";
     } catch (e) { this.notesError = String(e.message ?? e); }
   }
@@ -344,17 +347,23 @@ export default class ReviewPane {
       .on_click((_e, cx) => { this.select(f.path, cx); cx.notify(); })
       .child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[color]).child(letter))
       .child(div().flex_1().min_w(0).truncate().text_color(f.kind === "D" ? t.muted : t.foreground).child(row.label))
-      .when(row.notes > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.accent).child(`● ${row.notes}`)))
+      .when(Boolean(row.notes), (el) => el.children(Object.entries(row.notes)
+        .sort(([a], [b]) => rank(a) - rank(b))
+        .map(([status, n]) => div().flex_none().text_size(10).text_color(t[STATUS[status] ?? "dim"]).child(`● ${n}`))))
       .when(f.binary, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child("bin")))
       .when(!f.binary && f.add > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi2).child(`+${f.add}`)))
       .when(!f.binary && f.del > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi1).child(`−${f.del}`)));
   }
 
   fileList(t, width) {
-    const counts = new Map();
-    for (const n of this.notes) counts.set(n.path, (counts.get(n.path) ?? 0) + 1);
+    const counts = new Map(); // path → { status: count }
+    for (const n of this.notes) {
+      const c = counts.get(n.path) ?? {};
+      c[n.status] = (c[n.status] ?? 0) + 1;
+      counts.set(n.path, c);
+    }
     const rows = (this.files ? treeRows(this.files, this.collapsed) : [])
-      .map((row) => row.type === "file" ? { ...row, notes: counts.get(row.file.path) ?? 0 } : row);
+      .map((row) => row.type === "file" ? { ...row, notes: counts.get(row.file.path) ?? null } : row);
     const note = this.files === null ? "Loading…" : this.error || (this.files.length ? "" : "No changes.");
     return v_flex().w(width).flex_none().h_full().min_w(0).overflow_hidden().bg(t.surface)
       .child(div().relative().flex_1().min_h(0)
@@ -366,11 +375,12 @@ export default class ReviewPane {
   }
 
   // One side of a row: line number, then the code shifted by that side's scroll.
-  // mark: the colour of a note on this line, or null.
+  // mark: { color, count } of the notes on this line, or null.
   cell(spans, number, which, tint, mark, gutter, width, t) {
     const num = h_flex().w(gutter).flex_none().h_full()
-      .child(div().w(3).h_full().flex_none().when(Boolean(mark), (el) => el.bg(mark)))
-      .child(div().flex_1().pr(8).text_right().text_color(mark ?? t.dim).child(number ? String(number) : ""));
+      .child(div().w(3).h_full().flex_none().when(Boolean(mark), (el) => el.bg(mark.color)))
+      .child(div().w(10).flex_none().text_size(9).text_color(mark?.color ?? t.dim).child(mark?.count > 1 ? String(mark.count) : ""))
+      .child(div().flex_1().pr(8).text_right().text_color(mark?.color ?? t.dim).child(number ? String(number) : ""));
     const box = h_flex().w(width).flex_none().h_full().overflow_hidden();
     if (!number) return box.child(num).child(div().flex_1().h_full().bg(t.raised + "60"));
     return box.when(tint, (el) => el.bg(tint)).child(num)
@@ -413,6 +423,7 @@ export default class ReviewPane {
         .child(quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)))
         .child(quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx))))
       .child(div().text_color(t.foreground).child(note.note || "—"))
+      .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
       .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
     const editor = ed && card()
       .on_key_down((e, cx) => {
@@ -447,17 +458,20 @@ export default class ReviewPane {
     if (!d || d.path !== this.selected) return message("Loading…");
     if (d.binary) return message("Binary file · no text diff");
     if (!d.rows.length) return message("No text changes (mode or empty file).");
-    const digits = String(Math.max(d.old.length, d.new.length)).length, gutter = Math.ceil(digits * cw) + 16;
+    const digits = String(Math.max(d.old.length, d.new.length)).length, gutter = Math.ceil(digits * cw) + 26;
     const sides = [size.old, size.new], columns = sides.map((w) => Math.max(0, w - gutter));
     const maxX = d.longest.map((chars, i) => Math.max(0, Math.ceil(chars * cw) + 16 - columns[i]));
     this.x = this.x.map((x, i) => Math.min(x, maxX[i])); // a wider side needs less scrolling
     const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${d.path}`;
     const sel = this.sel, lo = sel ? Math.min(sel.from, sel.to) : -1, hi = sel ? Math.max(sel.from, sel.to) : -1;
     const picked = (i, side) => sel?.side === side && i >= lo && i <= hi;
+    // The least advanced status shows: that's where work is left.
     const placed = this.placed(), mark = (side, n) => {
       if (!n) return null;
-      const p = placed[side].find((p) => n >= p.from && n <= p.to);
-      return p ? t[STATUS[p.note.status] ?? "dim"] : null;
+      const here = placed[side].filter((p) => n >= p.from && n <= p.to);
+      if (!here.length) return null;
+      const least = here.reduce((a, b) => rank(b.note.status) < rank(a.note.status) ? b : a);
+      return { color: t[STATUS[least.note.status] ?? "dim"], count: here.length };
     };
     const row = (r, i) => h_flex().w_full().h_full()
       .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, picked(i, 0) && r.o ? t.selection : r.kind === "del" || r.kind === "change" ? red : null, mark(0, r.o), gutter, size.old, t))
@@ -520,6 +534,7 @@ export default class ReviewPane {
         .child(div().text_color(t.dim).child(`${files.length} files`))
         .when(add > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${add}`)))
         .when(del > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${del}`)))
+        .when(Boolean(this.fields.request), (el) => el.child(div().text_color(t.muted).truncate().child(this.fields.request)))
         .when(this.notes.length > 0, (el) => el.child(div().text_color(t.accent).child(`${this.notes.length} note${this.notes.length === 1 ? "" : "s"}`)))
         .when(Boolean(this.notesError), (el) => el.child(div().text_color(t.blocked).truncate().child(this.notesError)))
         .when(Boolean(this.diff?.plain), (el) => el.child(div().text_color(t.blocked)

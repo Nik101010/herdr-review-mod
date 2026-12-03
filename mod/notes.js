@@ -20,6 +20,9 @@ const POINTER = [
   `> ${INSTRUCTIONS} in this folder first.`,
 ].join("\n");
 
+// The start of the next bold label (Note, Discussion, Comment, …) in a section.
+const LABEL = String.raw`\n\*\*[A-Z][\w ]*:\*\*`;
+
 // A section starts at a `## ` line outside code; the `---` before it belongs to it.
 function split(text) {
   const lines = text.split("\n"), starts = [];
@@ -49,7 +52,7 @@ function parse(raw) {
   const field = (name) => raw.match(new RegExp(`^- ${name}:[ \\t]*(\\S+)`, "m"))?.[1] ?? null;
   const code = raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/m);
   const text = (label) => {
-    const m = raw.match(new RegExp(`\\*\\*${label}:\\*\\*[ \\t]*([\\s\\S]*?)(?=\\n\\*\\*(?:Note|Comment):\\*\\*|$)`));
+    const m = raw.match(new RegExp(`\\*\\*${label}:\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`));
     return m ? m[1].trim().replace(/^\\## /gm, "## ") : null;
   };
   const from = +h[2];
@@ -57,14 +60,19 @@ function parse(raw) {
     raw, path: h[1], from, to: h[3] ? +h[3] : from,
     side: field("side") === "old" ? 0 : 1,
     status: field("status") ?? "note",
+    remote: raw.match(/^- remote:[ \t]*(.+)$/m)?.[1].trim() ?? null,
     code: code ? code[2].split("\n") : [],
     note: text("Note") ?? "",
     comment: text("Comment"),
   };
 }
 
+// Notes and the header's `- key: value` fields.
 export function parseReview(text) {
-  return split(text ?? "").sections.map(parse).filter(Boolean);
+  const { head, sections } = split(text ?? "");
+  const fields = {};
+  for (const m of head.matchAll(/^- ([\w-]+):[ \t]*(.*)$/gm)) fields[m[1]] = m[2].trim();
+  return { fields, notes: sections.map(parse).filter(Boolean) };
 }
 
 // A note line starting with "## " would start a new section: escape it.
@@ -102,7 +110,8 @@ async function header(review) {
     `- mode: ${local ? "local" : "branches"}`,
     `- base: ${base} @ ${await short(review, base)}`,
     `- head: ${local ? "working tree" : `${review.head} @ ${await short(review, review.head)}`}`,
-    `- repo: ${review.repo}`, "",
+    `- repo: ${review.repo}`,
+    ...(review.request ? [`- request: ${review.request}`] : []), "",
   ].join("\n");
 }
 
@@ -208,7 +217,7 @@ function replaceSection(old, make) {
 // Replaces the Note's text, up to the Comment (or the section's end).
 export async function editNote(review, old, note) {
   await update(review, replaceSection(old, (raw) => {
-    const re = /\*\*Note:\*\*[ \t]*[\s\S]*?(?=\n+\*\*Comment:\*\*|\s*$)/;
+    const re = new RegExp(`\\*\\*Note:\\*\\*[ \\t]*[\\s\\S]*?(?=\\n+${LABEL.slice(2)}|\\s*$)`);
     return re.test(raw) ? raw.replace(re, () => `**Note:** ${escape(note)}`) : `${raw.replace(/\n*$/, "\n")}\n**Note:** ${escape(note)}\n`;
   }));
 }

@@ -18,9 +18,11 @@ This file is written by the mod and replaced when the mod changes; don't edit it
 
 ## Review file
 
-`.review/<name>.md`: `local.md` for local changes, `<head>..<base>.md` for two
-branches (`/` in branch names becomes `-`). The mod shows changes to the file
-right away; the reviewer sees what you write.
+`.review/<branch>-<review>-<version>.md`, e.g. `feature-login-01-02.md`: a
+review can have several versions (one per step, e.g. after you implemented
+the reviewed changes). The reviewer tells you which file is current; earlier
+versions of the same review are useful history. The mod shows changes to the
+file right away; the reviewer sees what you write.
 
 ````markdown
 # Review: feature/login → main
@@ -32,18 +34,22 @@ right away; the reviewer sees what you write.
 - base: main @ a1b2c3d
 - head: feature/login @ e4f5g6h
 - repo: /path/to/repo
+- request: !123
 
 ---
 
 ## src/auth/login.ts:42-47
 - side: new
-- status: note
+- status: drafted
+- remote: <id or URL of the posted comment, once posted>
 
 ```ts
 <the referenced lines, verbatim, as they were when the note was written>
 ```
 
 **Note:** <the reviewer's words>
+
+**Discussion:** <what was discussed and decided>
 
 **Comment:** <final comment text>
 ````
@@ -54,6 +60,8 @@ right away; the reviewer sees what you write.
 - `base`: `<ref> @ <short sha>`; local mode: `HEAD @ <sha>`
 - `head`: `<ref> @ <short sha>`; local mode: `working tree`
 - `repo`: absolute path on the machine the repo lives on
+- `request` (optional): the MR/PR (number or URL). Add or fix it when you learn
+  it. Other `- key: value` lines may appear; keep them.
 - Context for a note: `git diff <base>...<head> -- <path>` (branches) or
   `git diff HEAD -- <path>` (local).
 
@@ -70,8 +78,15 @@ Each note is one `##` section, preceded by a `---` line:
   fence may be longer than three backticks when the code contains backticks.
 - `**Note:**` the reviewer's text, possibly several lines. Change it only when
   the reviewer asks. A line starting with `\## ` is an escaped `## `.
+- `- remote:` (optional): where the posted comment lives on the code host
+  (e.g. its id or URL), so it can be found, answered or updated later. Set it
+  when posting.
+- `**Discussion:**` (optional): your notes on what you and the reviewer
+  discussed about this note and what was decided, so it can be looked up
+  later. Keep it short and update it as the discussion goes on. It goes after
+  the Note; the mod doesn't show it.
 - `**Comment:**` the final text to post. Absent until you draft it; it goes
-  after the Note, separated by a blank line.
+  last, separated by a blank line.
 
 ### Status flow
 
@@ -85,16 +100,18 @@ Each note is one `##` section, preceded by a `---` line:
   the drafts.
 - Posting happens when the reviewer says the whole review is finished:
   present all `drafted` comments, post them, set each posted one to
-  `status: posted`. A failed post stays `drafted`, so a retry only covers those.
+  `status: posted` and record its `remote`. A failed post stays `drafted`, so
+  a retry only covers those.
 - Never post a note that is still `note`.
 
 ### Ownership
 
 | Part                                  | Written by               |
 |---------------------------------------|--------------------------|
-| Header, heading, side, code, Note     | mod (you only on request)|
+| Header, heading, side, code, Note     | mod (you only when asked)|
 | `status: note`                        | mod                      |
 | Comment, `drafted`, `posted`          | you                      |
+| `remote`, Discussion, `request`       | you                      |
 
 - Edit sections in place. Keep lines you don't know about intact, and don't
   reorder, reformat or renumber sections.

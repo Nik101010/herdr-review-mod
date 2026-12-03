@@ -41,6 +41,11 @@ Two-dot (`A..B`) is not offered in v1.
 - Opens a dialog: choose *Local* or *Branches* (pick base A and head B).
   The repo is the active space's (focused pane's cwd, as the shipped mods do);
   the space may be on another machine (`exec(..., { on: space.machine })`).
+- **Review file** (optional): the file the notes go to. Suggestions list the
+  existing files in `.review/` (picking one continues it); left empty, a new
+  file with the next number is started (see Review file → Naming).
+- **Request** (optional): free text such as an MR/PR number or URL, written to
+  the review file's header as `- request:`.
 - **Open in** *This tab* or *New tab*. *This tab* needs a focused terminal
   pane and is the default when it is the tab's only pane (a split only divides
   that pane); otherwise *New tab* is the default.
@@ -52,8 +57,8 @@ Two-dot (`A..B`) is not offered in v1.
     swap the same way. `tab.new` reports no pane id; the dialog finds it via
     the terminal in `panes()`.
   - Commands go through `herdr-app do` (it prints ids; `run()` returns nothing).
-  - Review pane props: `{ review: { mode, base, head, repo, machine }, tab,
-    terminal, opened }`.
+  - Review pane props: `{ review: { mode, base, head, repo, machine, file,
+    request }, tab, terminal, opened }`.
   - The review pane resizes the split once so the chat gets the default
     height (see Sizes). Verified working.
 - Tab name: `review: <head> → <base>` or `review: local`.
@@ -103,7 +108,12 @@ Two-dot (`A..B`) is not offered in v1.
 
 - All files changed in the selected mode, as a folder tree; per file the
   change kind (added, modified, deleted) and +/- counts.
-- Files with notes are marked.
+- Files with notes are marked: one coloured dot with a count per status
+  present (note blue/accent, drafted yellow, posted green).
+- A filter field above the list: case-insensitive substring match on the
+  path; several words must all match. The tree shows matches and their folders.
+- Notes on files that aren't in the current diff are listed under
+  *Notes outside this diff*.
 - Clicking a file opens it in the diff view. Refreshes when the repo changes
   (`watchFolder` locally, polling for remote spaces), like the shipped
   `changes` mod.
@@ -123,7 +133,12 @@ Two-dot (`A..B`) is not offered in v1.
   swipe or Shift+wheel scrolls the column under the pointer. Line numbers stay
   fixed. Each column shows its own position bar. (Vertical scrolling is shared
   so rows stay aligned.)
-- Lines with notes show a marker; hovering/clicking it shows the note.
+- Lines with notes show a marker; clicking the line shows its notes. With
+  several notes on a line the marker shows a count and the colour of the least
+  advanced status (note → drafted → posted).
+- A toolbar above the diff: the file path, previous/next change block,
+  previous/next note, and *Go to line* (a number means the new side, `o120`
+  the old side). Navigation stays within the file.
 
 ## Agent interaction
 
@@ -169,10 +184,22 @@ terminal), whatever runs there.
 
 ## Review file
 
-Location: `<repo>/.review/<name>.md`, one file per review.
+Location: `<repo>/.review/<name>.md`.
 
-- `<name>`: `local` or `<head>..<base>` with `/` replaced by `-`
-  (e.g. `feature-login..main`).
+### Naming
+
+`<branch>-<review>-<version>.md`, both numbers two digits, e.g.
+`feature-login-01-01.md`.
+
+- `<branch>`: the head branch (local mode: the current branch, `local` when
+  detached), `/` replaced by `-`.
+- A new review (start dialog, file left empty) takes the next `<review>`
+  number with version `01`.
+- **New version** in the review pane starts `<review>` + next `<version>` in
+  the same pane, e.g. after the agent implemented the reviewed step
+  (mostly local mode). The pane then shows and sends the new file.
+- The pane header shows the current file: *Review file: feature-login-01-02.md
+  → chat*.
 - Created (header only) when the review pane opens; notes are added later.
 - Before the first write the mod adds `.review/` to `.git/info/exclude` if
   missing. It never touches `.gitignore`.
@@ -189,18 +216,22 @@ Location: `<repo>/.review/<name>.md`, one file per review.
 - base: main @ a1b2c3d
 - head: feature/login @ e4f5g6h
 - repo: /path/to/repo
+- request: !123
 
 ---
 
 ## src/auth/login.ts:42-47
 - side: new
-- status: note
+- status: drafted
+- remote: <id or URL of the posted comment, once posted>
 
 ```ts
 <selected lines, verbatim, as they were when the note was written>
 ```
 
 **Note:** <the reviewer's words>
+
+**Discussion:** <what was discussed and decided>
 
 **Comment:** <final comment text>
 ````
@@ -210,6 +241,9 @@ Header:
 - `base`: `<ref> @ <short sha>`; local mode: `HEAD @ <sha>`
 - `head`: `<ref> @ <short sha>`; local mode: `working tree`
 - `repo`: absolute path on the machine the repo lives on
+- `request` (optional): MR/PR number or URL; from the start dialog or the agent
+- Further `- key: value` lines may be added (by the agent or later versions);
+  everyone keeps them.
 
 Each note is one `##` section, separated by `---`:
 - Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
@@ -221,6 +255,11 @@ Each note is one `##` section, separated by `---`:
   local mode).
 - `**Note:**` the reviewer's text. Written by the mod; edited by the agent only
   when asked.
+- `- remote:` (optional): reference to the posted comment on the code host,
+  free text (e.g. a GitLab note id or a URL). Set by the agent when posting.
+- `**Discussion:**` (optional): the agent's notes on the discussion with the
+  reviewer and decisions, for looking things up later. The mod neither shows
+  nor writes it.
 - `**Comment:**` the final text to post. Absent until the agent drafts it.
 
 ### Status flow
@@ -240,9 +279,11 @@ Each note is one `##` section, separated by `---`:
 
 | Part                                  | Written by                  |
 |---------------------------------------|-----------------------------|
-| Header, heading, side, code, Note     | mod (agent edits on request)|
+| Header, heading, side, code, Note     | mod (agent only when asked)|
 | `status: note`                        | mod                         |
 | Comment, `drafted`, `posted`          | agent                       |
+| `remote`, Discussion                  | agent                       |
+| `request`                             | start dialog or agent       |
 
 Both sides must keep unknown lines intact when rewriting a section.
 
