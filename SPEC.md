@@ -90,9 +90,10 @@ Two-dot (`A..B`) is not offered in v1.
 | Diff area       | ~72 % of the tab height     | Herdr split (native drag)   |
 
 - Every new review starts with these defaults; changes live only in that tab.
-- Mod-internal parts (file list, old side, new side) can be dragged to **0**.
-  A thin grab strip remains at the edge to drag them back; double-click the
-  strip (or the divider) restores the default.
+- Mod-internal parts (file list, old side, new side) can be dragged to **0**;
+  a divider dropped within 12 px of an edge snaps there. The divider (6 px
+  grab area, 1 px line) stays visible to drag them back; double-click it to
+  restore the default.
 - Herdr split: dragged natively; `pane.zoom` gives the whole tab to either
   pane. Herdr shrinks a pane down to its header (verified, fine); zoom hides it fully.
 - Drags use `on_window_mouse_move` / `on_window_mouse_up` so they keep

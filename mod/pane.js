@@ -9,6 +9,10 @@ import { loadDiff } from "./diff.js";
 const CHAT_SHARE = 0.28;
 // Share of the pane width the file list gets when a review opens.
 const LIST_SHARE = 0.12;
+// Width of a divider's grab area (px); a 1px line is drawn in its middle.
+const HANDLE = 6;
+// A divider dropped this close to an edge collapses that part to 0 (px).
+const SNAP = 12;
 // Remote repos can't be watched: poll them this often (ms).
 const REMOTE_POLL = 10000;
 
@@ -32,6 +36,10 @@ export default class ReviewPane {
     this.diffError = "";
     this.diffSeq = 0;
     this.x = [0, 0]; // horizontal scroll per side: old, new
+    // Sizes for this tab only; every review starts from the defaults.
+    this.listWidth = null; // px; null: LIST_SHARE of the pane
+    this.split = 0.5; // the old side's share of the diff area
+    this.drag = null; // "list" | "sides" while a divider is dragged
     this.closed = false;
     this.refresh(cx);
     this.follow(cx);
@@ -139,6 +147,39 @@ export default class ReviewPane {
     });
   }
 
+  // Pixel widths of the list, the diff area and both sides, from this tab's sizes.
+  layout() {
+    const w = Math.max(0, this.width);
+    const list = Math.min(Math.max(0, this.listWidth ?? Math.round(w * LIST_SHARE)), Math.max(0, w - HANDLE));
+    const diff = Math.max(0, w - list - HANDLE);
+    const old = Math.round(Math.max(0, diff - HANDLE) * this.split);
+    return { list, diff, old, new: Math.max(0, diff - HANDLE - old) };
+  }
+
+  // A draggable divider; a double-click restores the default.
+  divider(id, kind, t, reset) {
+    const active = this.drag === kind;
+    return div().id(id).w(HANDLE).h_full().flex_none().flex().justify_center().cursor_col_resize()
+      .on_mouse_down("left", (e, cx) => {
+        if (e.click_count >= 2) { reset(); this.drag = null; } else this.drag = kind;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(div().w(1).h_full().bg(active ? t.accent : t.border));
+  }
+
+  // Follows the pointer while a divider is dragged; x is against the list+diff area.
+  dragTo(x, size) {
+    const near = (v, edge) => Math.abs(v - edge) < SNAP;
+    if (this.drag === "list") {
+      const list = Math.min(Math.max(0, x - HANDLE / 2), this.width - HANDLE);
+      this.listWidth = near(list, 0) ? 0 : list;
+    } else if (this.drag === "sides") {
+      const span = Math.max(1, size.diff - HANDLE), old = x - size.list - HANDLE - HANDLE / 2;
+      this.split = near(old, 0) ? 0 : near(old, span) ? 1 : Math.min(1, Math.max(0, old / span));
+    }
+  }
+
   fileRow(row, t) {
     const pad = 8 + row.depth * 12;
     if (row.type === "dir") {
@@ -164,7 +205,7 @@ export default class ReviewPane {
   fileList(t, width) {
     const rows = this.files ? treeRows(this.files, this.collapsed) : [];
     const note = this.files === null ? "Loading…" : this.error || (this.files.length ? "" : "No changes.");
-    return v_flex().w(width).flex_none().h_full().min_w(0).border_r(1).border_color(t.border).bg(t.surface)
+    return v_flex().w(width).flex_none().h_full().min_w(0).overflow_hidden().bg(t.surface)
       .child(div().relative().flex_1().min_h(0)
         .child(v_flex().id("review-files").size_full().py(4).overflow_y_scroll().text_size(12)
           .children(rows.map((row) => this.fileRow(row, t)))
@@ -174,10 +215,11 @@ export default class ReviewPane {
   }
 
   // One side of a row: line number, then the code shifted by that side's scroll.
-  cell(spans, number, which, tint, gutter, t) {
+  cell(spans, number, which, tint, gutter, width, t) {
     const num = div().w(gutter).flex_none().h_full().pr(8).text_right().text_color(t.dim).child(number ? String(number) : "");
-    if (!number) return h_flex().flex_1().min_w(0).h_full().child(num).child(div().flex_1().h_full().bg(t.raised + "60"));
-    return h_flex().flex_1().min_w(0).h_full().when(tint, (el) => el.bg(tint)).child(num)
+    const box = h_flex().w(width).flex_none().h_full().overflow_hidden();
+    if (!number) return box.child(num).child(div().flex_1().h_full().bg(t.raised + "60"));
+    return box.when(tint, (el) => el.bg(tint)).child(num)
       .child(div().flex_1().min_w(0).h_full().overflow_hidden()
         .child(h_flex().h_full().ml(-this.x[which]).children(spans.map((s) => {
           let el = div().flex_none().whitespace_nowrap().child(s.text);
@@ -188,50 +230,56 @@ export default class ReviewPane {
         }))));
   }
 
-  diffView(t, width) {
-    const d = this.diff, size = settings().font_size ?? 13, cw = charWidth(size);
-    const message = (text, color = t.dim) => v_flex().flex_1().min_w(0).h_full().items_center().justify_center().text_color(color).child(text);
+  diffView(t, size) {
+    const width = size.diff;
+    const d = this.diff, font = settings().font_size ?? 13, cw = charWidth(font);
+    const message = (text, color = t.dim) => v_flex().w(width).flex_none().h_full().items_center().justify_center().text_color(color).child(text);
     if (!this.selected) return message(this.files?.length ? "Select a file." : "");
     if (this.diffError && d?.path !== this.selected) return message(this.diffError, t.blocked);
     if (!d || d.path !== this.selected) return message("Loading…");
     if (d.binary) return message("Binary file · no text diff");
     if (!d.rows.length) return message("No text changes (mode or empty file).");
     const digits = String(Math.max(d.old.length, d.new.length)).length, gutter = Math.ceil(digits * cw) + 16;
-    const column = Math.max(0, (width - 1) / 2 - gutter);
-    const maxX = d.longest.map((chars) => Math.max(0, Math.ceil(chars * cw) + 16 - column));
+    const sides = [size.old, size.new], columns = sides.map((w) => Math.max(0, w - gutter));
+    const maxX = d.longest.map((chars, i) => Math.max(0, Math.ceil(chars * cw) + 16 - columns[i]));
+    this.x = this.x.map((x, i) => Math.min(x, maxX[i])); // a wider side needs less scrolling
     const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${d.path}`;
     const row = (r) => h_flex().w_full().h_full()
-      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, r.kind === "del" || r.kind === "change" ? red : null, gutter, t))
-      .child(div().w(1).h_full().flex_none().bg(t.border))
-      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, r.kind === "add" || r.kind === "change" ? green : null, gutter, t));
+      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, r.kind === "del" || r.kind === "change" ? red : null, gutter, size.old, t))
+      .child(div().w(HANDLE).h_full().flex_none())
+      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, r.kind === "add" || r.kind === "change" ? green : null, gutter, size.new, t));
     const bar = (which) => {
-      if (!maxX[which]) return null;
+      const column = columns[which];
+      if (!maxX[which] || !column) return null;
       const view = column * column / (column + maxX[which]);
-      return div().absolute().bottom(2).left(which * (column + gutter + 1) + gutter).h(4).w(view)
+      return div().absolute().bottom(2).left((which ? size.old + HANDLE : 0) + gutter).h(4).w(view)
         .ml((column - view) * this.x[which] / maxX[which]).rounded(2).bg(t.muted + "80");
     };
-    return div().id("review-diff").relative().flex_1().min_w(0).h_full().bg(t.background)
-      .font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+    return div().id("review-diff").relative().w(width).flex_none().h_full().bg(t.background)
+      .font_family(settings().font_family ?? "JetBrains Mono").text_size(font)
       .on_scroll_wheel((e, cx) => {
         let dx = e.delta.x;
         if (!dx && e.modifiers?.shift) dx = e.delta.y;
         if (!dx) return;
         // The column under the pointer scrolls; the other stays put.
-        const which = (e.local_position?.x ?? 0) < width / 2 ? 0 : 1;
+        const which = (e.local_position?.x ?? 0) / (settings().zoom ?? 1) < size.old + HANDLE / 2 ? 0 : 1;
         const x = Math.min(maxX[which], Math.max(0, this.x[which] - dx));
         if (x !== this.x[which]) { this.x[which] = x; cx.notify(); }
       })
-      .child(v_virtual_list(id, d.rows.length, rowHeight(size), (i) => String(i),
+      .child(v_virtual_list(id, d.rows.length, rowHeight(font), (i) => String(i),
         (range) => d.rows.slice(range.start, range.end).map(row)).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
-      .children([bar(0), bar(1)].filter(Boolean));
+      .children([bar(0), bar(1)].filter(Boolean))
+      // The old|new divider lies over the rows, so it works wherever you grab it.
+      .child(div().absolute().top(0).bottom(0).left(size.old)
+        .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; })));
   }
 
   render(cx) {
     const t = theme(), r = this.review, term = this.terminal();
     const title = r.mode === "local" ? "Local changes · HEAD ↔ working tree" : `${r.head} → ${r.base}`;
     if (this.diff && (settings().dark !== false) !== this.diffDark) this.loadDiff(cx);
-    const listWidth = Math.round(this.width * LIST_SHARE);
+    const size = this.layout();
     const files = this.files ?? [], add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
     return v_flex().id("review-root").size_full().bg(t.background).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
@@ -249,8 +297,17 @@ export default class ReviewPane {
           .child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo")))
         .child(div().flex_1())
         .child(div().text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`)))
-      .child(h_flex().flex_1().min_h(0)
-        .child(this.fileList(t, listWidth))
-        .child(this.diffView(t, this.width - listWidth - 1)));
+      .child(h_flex().id("review-body").flex_1().min_h(0).overflow_hidden()
+        .on_window_mouse_move((e, cx) => {
+          if (!this.drag) return;
+          // Released outside the window: no up event came, so stop on the next move.
+          if (e.pressed_button !== "left") { this.drag = null; cx.notify(); return; }
+          this.dragTo(e.local_position.x / (settings().zoom ?? 1), size);
+          cx.notify();
+        })
+        .on_window_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; cx.notify(); } })
+        .child(this.fileList(t, size.list))
+        .child(this.divider("divider-list", "list", t, () => { this.listWidth = null; }))
+        .child(this.diffView(t, size)));
   }
 }
