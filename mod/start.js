@@ -5,6 +5,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, props, closeOverlay, theme, spaces, panes, focused } from "herdr";
 import { repoRoot, branches, currentBranch, defaultBase, verify } from "./git.js";
+import { listReviews, branchPrefix, nextReview, checkName } from "./notes.js";
 
 // `herdr-app do` prints what a command made; run() returns nothing.
 async function app(command, args) {
@@ -42,18 +43,24 @@ export default class StartDialog {
     this.mode = "local";
     this.root = undefined; // undefined: looking, null: not in git
     this.branches = [];
-    this.field = null; // which branch input has the keyboard
+    this.field = null; // which input has the keyboard
+    this.reviews = []; // existing review files in .review/
+    this.current = null; // the checked-out branch
     this.error = "";
     this.busy = false;
     this.base = this.input("base", "base branch (A)");
     this.head = this.input("head", "head branch (B)");
+    this.file = this.input("file", "");
+    this.request = this.input("request", "optional, e.g. !123 or a URL");
     cx.spawn(async (cx) => {
       try {
         this.root = await repoRoot(this.folder, this.on);
         if (this.root) {
           this.branches = await branches(this.root, this.on);
           this.base.set_value((await defaultBase(this.root, this.on, this.branches)) ?? "");
-          this.head.set_value((await currentBranch(this.root, this.on)) ?? "");
+          this.current = await currentBranch(this.root, this.on);
+          this.head.set_value(this.current ?? "");
+          this.reviews = await listReviews(this.root, this.on);
         }
       } catch (e) { this.root = null; this.error = String(e); }
       cx.notify();
@@ -87,6 +94,13 @@ export default class StartDialog {
         }
         review.repo = this.root;
         review.machine = this.on;
+        // Empty: a new review with the next number; an existing file continues.
+        const typed = this.file.value().trim();
+        const named = typed ? checkName(typed) : { file: this.newFile() };
+        if (named.error) throw new Error(named.error);
+        review.file = named.file;
+        const request = this.request.value().trim();
+        if (request) review.request = request;
         const name = review.mode === "local" ? "review: local" : `review: ${review.head} → ${review.base}`;
         let tab, terminal, below;
         if (this.target === "this") {
@@ -110,18 +124,24 @@ export default class StartDialog {
     });
   }
 
-  suggestions(state) {
-    const typed = state.value().trim().toLowerCase();
-    return this.branches.filter((b) => b.toLowerCase().includes(typed) && b !== state.value()).slice(0, 6);
+  // What an empty file field starts: the next review of the head branch.
+  newFile() {
+    const branch = this.mode === "local" ? this.current : this.head.value().trim();
+    return nextReview(branchPrefix(branch), this.reviews);
   }
 
-  branchField(t, label, name, state) {
+  suggestions(state, options) {
+    const typed = state.value().trim().toLowerCase();
+    return options.filter((b) => b.toLowerCase().includes(typed) && b !== state.value()).slice(0, 6);
+  }
+
+  textField(t, label, name, state, options = []) {
     const open = this.field === name;
     return v_flex().gap(4)
       .child(div().text_size(11).text_color(t.muted).child(label))
       .child(Input.new(state).h(32).px(10).items_center().rounded(6).border(1)
         .border_color(open ? t.accent : t.input).bg(t.background).text_color(t.foreground))
-      .when(open, (el) => el.children(this.suggestions(state).map((b, i) =>
+      .when(open, (el) => el.children(this.suggestions(state, options).map((b, i) =>
         div().id(`${name}-s-${i}`).px(10).py(3).rounded(5).text_size(12).text_color(t.foreground).cursor_pointer()
           .hover((s) => s.bg(t.hover))
           // Pick on press: a click would land after the input's blur hides the list.
@@ -154,8 +174,10 @@ export default class StartDialog {
           .child("HEAD compared with the working tree: staged, unstaged and untracked changes.")))
         .when(this.mode === "branches", (el) => el
           .child(div().text_color(t.muted).child("What B adds since it branched off A (A...B)."))
-          .child(this.branchField(t, "Base (A)", "base", this.base))
-          .child(this.branchField(t, "Head (B)", "head", this.head)))
+          .child(this.textField(t, "Base (A)", "base", this.base, this.branches))
+          .child(this.textField(t, "Head (B)", "head", this.head, this.branches)))
+        .child(this.textField(t, `Review file · empty: new ${this.newFile()}`, "file", this.file, this.reviews))
+        .child(this.textField(t, "Request (MR/PR)", "request", this.request))
         .child(h_flex().gap(4).items_center()
           .child(div().text_size(11).text_color(t.muted).mr(6).child("Open in"))
           .child(this.choice(t, "target", "this", "This tab", Boolean(this.here)))

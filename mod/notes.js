@@ -5,14 +5,60 @@ import { exec, readTextFile, appHome } from "herdr";
 import { git } from "./git.js";
 import { fenceLanguage } from "./send.js";
 
-export function reviewName(review) {
-  return review.mode === "local" ? "local" : `${review.head}..${review.base}`.replaceAll("/", "-");
+// The review file's name in .review/: review.file, e.g. "feature-login-01-02.md".
+// Reviews started before names were chosen have none: "local", "<head>..<base>".
+export function reviewFile(review) {
+  if (review.file) return review.file;
+  return `${review.mode === "local" ? "local" : `${review.head}..${review.base}`.replaceAll("/", "-")}.md`;
 }
 
-export const reviewPath = (review) => `${review.repo}/.review/${reviewName(review)}.md`;
+export const reviewPath = (review) => `${review.repo}/.review/${reviewFile(review)}`;
 
 // How agents read the review file; the mod's instructions.md, copied next to it.
 const INSTRUCTIONS = "herdr-review-mod-instructions.md";
+
+// The review files in the repo's .review/, most recently changed first.
+export async function listReviews(repo, on) {
+  const r = await exec("sh", ["-c", 'cd "$1/.review" 2>/dev/null && ls -1t -- *.md 2>/dev/null', "sh", repo], { on });
+  return r.stdout.split("\n").filter((f) => f && f !== INSTRUCTIONS);
+}
+
+// Names: <branch>-<review>-<version>.md, both numbers two digits.
+const pad = (n) => String(n).padStart(2, "0");
+const NAMED = /^(.*)-(\d{2,})-(\d{2,})\.md$/;
+
+export const branchPrefix = (branch) => (branch || "local").replaceAll("/", "-");
+
+// The next review for a branch: its highest review number + 1, version 01.
+export function nextReview(prefix, files) {
+  let max = 0;
+  for (const f of files) {
+    const m = f.match(NAMED);
+    if (m && m[1] === prefix) max = Math.max(max, +m[2]);
+  }
+  return `${prefix}-${pad(max + 1)}-01.md`;
+}
+
+// The next version of the review `file` belongs to.
+export function nextVersion(file, files) {
+  const m = file.match(NAMED);
+  if (!m) return nextReview(file.replace(/\.md$/, ""), files);
+  let max = +m[3];
+  for (const f of files) {
+    const o = f.match(NAMED);
+    if (o && o[1] === m[1] && +o[2] === +m[2]) max = Math.max(max, +o[3]);
+  }
+  return `${m[1]}-${m[2]}-${pad(max + 1)}.md`;
+}
+
+// A typed name → a file name in .review/, or an error message.
+export function checkName(name) {
+  const file = name.trim().replace(/(\.md)?$/, ".md");
+  if (file === ".md") return { error: "Name the review file." };
+  if (/[/\\]|^\./.test(file)) return { error: "A file name only, without folders." };
+  if (file === INSTRUCTIONS) return { error: "That name is taken by the agent instructions." };
+  return { file };
+}
 
 // Under the review file's title: where an agent finds the instructions.
 const POINTER = [
@@ -181,7 +227,18 @@ export async function prepareReview(review) {
     await write(review.machine, path, text);
   }
   const head = await header(review);
-  await update(review, (current) => current === null ? head : withPointer(current));
+  await update(review, (current) => current === null ? head : withRequest(withPointer(current), review.request));
+}
+
+// Sets the header's `- request:` line (a request given when starting a review).
+function withRequest(text, request) {
+  if (!request) return text;
+  const { head, sections } = split(text);
+  const line = `- request: ${request}`;
+  const next = /^- request:.*$/m.test(head) ? head.replace(/^- request:.*$/m, line)
+    : /^- repo:.*$/m.test(head) ? head.replace(/^(- repo:.*)$/m, `$1\n${line}`)
+    : `${head.replace(/\n*$/, "\n")}${line}\n`;
+  return [next, ...sections].join("\n");
 }
 
 // note: { path, side, from, to, code (text), note }.

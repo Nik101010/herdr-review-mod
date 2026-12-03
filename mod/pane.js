@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, readReview, parseReview, prepareReview, addNote, editNote, deleteNote } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, listReviews, nextVersion } from "./notes.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -32,7 +32,13 @@ const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T",
 
 export default class ReviewPane {
   constructor(p, cx) {
-    this.review = p.review;
+    // review.file can change in the pane (New version); the change outlives reloads.
+    this.review = { ...p.review };
+    try {
+      this.review.file = localStorage.getItem("file") ?? this.review.file;
+      // The dialog's request goes into the header once; later the agent may fix it.
+      if (localStorage.getItem("request") === "set") delete this.review.request;
+    } catch {}
     this.tab = p.tab;
     this.shell = p.terminal; // the terminal the review tab started with
     this.height = 0;
@@ -105,7 +111,12 @@ export default class ReviewPane {
   // Writes the agent instructions and the review file's header.
   prepare(cx) {
     cx.spawn(async (cx) => {
-      try { await prepareReview(this.review); await this.loadNotes(); }
+      try {
+        await prepareReview(this.review);
+        try { localStorage.setItem("request", "set"); } catch {}
+        delete this.review.request;
+        await this.loadNotes();
+      }
       catch (e) { this.notesError = String(e.message ?? e); }
       if (!this.closed) cx.notify();
     });
@@ -324,6 +335,33 @@ export default class ReviewPane {
     const ref = reference(this.diff.path, this.sel.side, lines[0], lines.at(-1), this.selectedCode(lines));
     this.sel = null;
     cx.spawn(async (cx) => { await pasteInto(term.terminal, ref, cx); });
+  }
+
+  sendFile(cx) {
+    const term = this.terminal();
+    if (term && this.diff) cx.spawn(async (cx) => { await pasteInto(term.terminal, `${this.diff.path} `, cx); });
+  }
+
+  // Starts the next version of the review file (e.g. after the agent
+  // implemented a step); its header records the current base and head.
+  newVersion(cx) {
+    if (this.switching) return;
+    this.switching = true;
+    cx.spawn(async (cx) => {
+      try {
+        const file = nextVersion(reviewFile(this.review), await listReviews(this.review.repo, this.review.machine));
+        this.review = { ...this.review, file, request: this.fields.request };
+        try { localStorage.setItem("file", file); } catch {}
+        this.closeEditor();
+        this.sel = null; this.notes = []; this.fields = {}; this.reviewText = null; this.placedFor = null;
+        await prepareReview(this.review);
+        delete this.review.request;
+        await this.loadNotes();
+        this.notesError = "";
+      } catch (e) { this.notesError = String(e.message ?? e); }
+      this.switching = false;
+      if (!this.closed) cx.notify();
+    });
   }
 
   sendReviewFile(cx) {
@@ -630,6 +668,7 @@ export default class ReviewPane {
       .child(tool("t-file-notes", fileNotes.length ? `File notes ${fileNotes.length}` : "File note", () => {
         this.closeEditor(); this.fileNotes = !this.fileNotes; if (this.fileNotes) this.sel = null;
       }, true, this.fileNotes).when(Boolean(least), (el) => el.text_color(t[STATUS[least] ?? "dim"])))
+      .child(tool("t-send-file", "→ chat", (cx) => this.sendFile(cx), Boolean(this.terminal())))
       .child(div().w(1).h(14).mx(4).bg(t.border))
       .child(div().text_color(t.dim).child(`Changes ${blocks}`))
       .child(tool("t-change-prev", "↑", (cx) => this.step("change", -1, cx), blocks > 0))
@@ -669,7 +708,11 @@ export default class ReviewPane {
         .when(this.reviewText !== null && Boolean(term), (el) => el.child(div().id("review-file").flex_none().px(8).py(2).rounded(5).cursor_pointer()
           .text_color(t.muted).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.sendReviewFile(cx))
-          .child("Review file → chat")))
+          .child(`Review file: ${reviewFile(this.review)} → chat`)))
+        .child(div().id("new-version").flex_none().px(8).py(2).rounded(5).cursor_pointer()
+          .text_color(t.muted).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.newVersion(cx))
+          .child(this.switching ? "Starting…" : "New version"))
         .child(div().text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`)))
       .child(h_flex().id("review-body").flex_1().min_h(0).overflow_hidden()
         .on_window_mouse_move((e, cx) => {

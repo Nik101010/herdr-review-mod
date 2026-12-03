@@ -45,7 +45,8 @@ Two-dot (`A..B`) is not offered in v1.
   existing files in `.review/` (picking one continues it); left empty, a new
   file with the next number is started (see Review file → Naming).
 - **Request** (optional): free text such as an MR/PR number or URL, written to
-  the review file's header as `- request:`.
+  the review file's header as `- request:` (once: reopening the pane doesn't
+  overwrite a later change by the agent).
 - **Open in** *This tab* or *New tab*. *This tab* needs a focused terminal
   pane and is the default when it is the tab's only pane (a split only divides
   that pane); otherwise *New tab* is the default.
@@ -137,7 +138,8 @@ Two-dot (`A..B`) is not offered in v1.
   several notes on a line the marker shows a count and the colour of the least
   advanced status (note → drafted → posted).
 - A toolbar above the diff: the file path, previous/next change block,
-  previous/next note, and *Go to line* (a number means the new side, `o120`
+  previous/next note, *→ chat* (pastes the file's path into the chat),
+  and *Go to line* (a number means the new side, `o120`
   the old side). Navigation stays within the file.
 
 ## Agent interaction
@@ -201,7 +203,11 @@ Location: `<repo>/.review/<name>.md`.
   the same pane, e.g. after the agent implemented the reviewed step
   (mostly local mode). The pane then shows and sends the new file.
 - The pane header shows the current file: *Review file: feature-login-01-02.md
-  → chat*.
+  → chat*, next to *New version*. The pane remembers a switched file across
+  reloads. A new version's header takes the current base/head SHAs and the
+  previous version's `request`.
+- Reviews from before named files keep `local.md` / `<head>..<base>.md`; their
+  next version becomes `local-01-01.md` etc.
 - Created (header only) when the review pane opens; notes are added later.
 - Before the first write the mod adds `.review/` to `.git/info/exclude` if
   missing. It never touches `.gitignore`.
