@@ -47,7 +47,8 @@ function split(text) {
 
 // The parts of one section the mod reads; null when it isn't a note.
 function parse(raw) {
-  const h = raw.match(/^## (.+):(\d+)(?:-(\d+))?[ \t]*$/m);
+  // `## path:N`, `## path:A-B`, or `## path` for a note on the whole file.
+  const h = raw.match(/^## (.+?)(?::(\d+)(?:-(\d+))?)?[ \t]*$/m);
   if (!h) return null;
   const field = (name) => raw.match(new RegExp(`^- ${name}:[ \\t]*(\\S+)`, "m"))?.[1] ?? null;
   const code = raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/m);
@@ -55,10 +56,10 @@ function parse(raw) {
     const m = raw.match(new RegExp(`\\*\\*${label}:\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`));
     return m ? m[1].trim().replace(/^\\## /gm, "## ") : null;
   };
-  const from = +h[2];
+  const from = h[2] ? +h[2] : null;
   return {
     raw, path: h[1], from, to: h[3] ? +h[3] : from,
-    side: field("side") === "old" ? 0 : 1,
+    side: from === null ? null : field("side") === "old" ? 0 : 1,
     status: field("status") ?? "note",
     remote: raw.match(/^- remote:[ \t]*(.+)$/m)?.[1].trim() ?? null,
     code: code ? code[2].split("\n") : [],
@@ -85,7 +86,9 @@ function fenced(code, lang) {
   return `${fence}${lang}\n${code}\n${fence}`;
 }
 
+// from === null: a note on the whole file, without side and code.
 function section({ path, side, from, to, code, note }) {
+  if (from === null) return ["---", "", `## ${path}`, "- status: note", "", `**Note:** ${escape(note)}`, ""].join("\n");
   return [
     "---", "",
     `## ${path}:${from}${to > from ? `-${to}` : ""}`,

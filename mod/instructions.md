@@ -72,6 +72,8 @@ Each note is one `##` section, preceded by a `---` line:
 - Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
   given side at the time of writing. If they no longer match, locate the note
   by its code excerpt.
+- A note on a whole file has only `<path>` as heading, and neither `side` nor
+  a code block.
 - `side`: `new` | `old` (`old` = the base version).
 - `status`: see below.
 - Code block: the referenced lines, verbatim (tabs expanded to spaces). The

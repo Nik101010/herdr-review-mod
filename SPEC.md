@@ -170,6 +170,8 @@ terminal), whatever runs there.
 
 - Add a note on a line or selected range: *Add note* on the selection bar opens
   an editor in place (⌘↩ saves, Esc cancels).
+- File notes: *File note* in the diff toolbar shows the file's notes (count
+  and status colour on the button) and *Add file note*.
 - Noted lines get a marker in the gutter, coloured by status (note: accent,
   drafted: yellow, posted: green); the file list shows a note count per file.
 - Selecting a noted line shows its notes (status, Note, Comment if drafted)
@@ -248,6 +250,8 @@ Header:
 Each note is one `##` section, separated by `---`:
 - Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
   given side at the time of writing.
+- File notes (on the whole file): heading `<path>` only, no `side`, no code
+  block.
 - `side`: `new` | `old`.
 - `status`: see below.
 - Code block: the referenced lines, verbatim. Language tag from the file
