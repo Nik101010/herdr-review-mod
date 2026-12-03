@@ -1,10 +1,10 @@
 # herdr-review — Spec
 
-A Herdr mod for reviewing code changes side by side with a Claude agent in the
-same tab, plus a Claude Code plugin whose skill teaches the agent the review
-file format.
+A Herdr mod for reviewing code changes side by side with an agent (mostly
+Claude) in the same tab. The mod also hands the agent instructions for the
+review file format.
 
-Status: design agreed, not built. Open technical risks are listed at the end.
+Status: built step by step (see git history). Open technical risks are listed at the end.
 
 ## Goals
 
@@ -22,7 +22,7 @@ Status: design agreed, not built. Open technical risks are listed at the end.
   PRs are checked out locally before reviewing; posting is done by the agent
   with whatever tooling the machine has.
 - No rules about comment wording. Tone and conventions are the concrete
-  project's business; the skill only specifies the file format.
+  project's business; the agent instructions only specify the file format.
 - No keyboard shortcuts in v1. Added later, per action, when missed.
 - No remembered sizes across reviews.
 
@@ -173,13 +173,17 @@ Location: `<repo>/.review/<name>.md`, one file per review.
 
 - `<name>`: `local` or `<head>..<base>` with `/` replaced by `-`
   (e.g. `feature-login..main`).
-- On first write the mod adds `.review/` to `.git/info/exclude` if missing.
-  It never touches `.gitignore`.
+- Created (header only) when the review pane opens; notes are added later.
+- Before the first write the mod adds `.review/` to `.git/info/exclude` if
+  missing. It never touches `.gitignore`.
 
 ### Format
 
 ````markdown
 # Review: feature/login → main
+
+> If you do not remember how to process this file, read
+> herdr-review-mod-instructions.md in this folder first.
 
 - mode: branches
 - base: main @ a1b2c3d
@@ -242,21 +246,28 @@ Each note is one `##` section, separated by `---`:
 
 Both sides must keep unknown lines intact when rewriting a section.
 
-## Claude Code skill
+## Agent instructions
 
-Content: **only the review file format and status flow** above, plus how to
-read references:
+No skill or plugin: the agent only needs the format during a review, and any
+agent harness should work. The instructions live in the mod (`mod/instructions.md`)
+and change together with it.
 
-- `path:N` / `path:A-B` refer to the new side; `(old)` refers to the base
-  version → read it with `git show <base>:<path>`, not the working file.
-- Full context from the header: `git diff <base>...<head> -- <path>`
-  (branches) or `git diff HEAD -- <path>` (local).
-- If line numbers no longer match, locate the note by its code excerpt.
-- Don't change source code during a review unless asked.
-- Never commit `.review/`.
-
-No comment style, no host-specific posting instructions — those come from the
-project and the machine.
+- When a review pane opens, the mod copies them to
+  `<repo>/.review/herdr-review-mod-instructions.md` (on the repo's machine),
+  replacing an outdated copy, and creates the review file with its header if
+  it doesn't exist yet.
+- The review file's header points to them: *"If you do not remember how to
+  process this file, read herdr-review-mod-instructions.md in this folder
+  first."* Files without the pointer get it on the mod's next write.
+- *Review file → chat* pastes the review file's path; that is all an agent
+  needs to find its way.
+- Content: references (`path:N`, `path:A-B`, ` (old)` → `git show <base>:<path>`),
+  the review file format, status flow and ownership, and the rules (don't
+  change source code unless asked, never commit `.review/`). No comment style,
+  no host-specific posting instructions: those come from the project and the
+  machine.
+- `.review/` is the agent's working area in general (other working files may
+  live there); none of it is committed.
 
 ## Repo and distribution
 
@@ -267,15 +278,10 @@ herdr-review/
   SPEC.md
   mod/                          → symlink to ~/.config/herdr-app/mods/review
     main.js, mod.json, …
+    instructions.md             copied into each repo's .review/ for agents
     bin/bat                     (git-ignored, from scripts/fetch-bat.sh)
   scripts/
     fetch-bat.sh                pinned bat release + SHA-256, macOS arm64
-  .claude-plugin/
-    marketplace.json
-  plugins/review/
-    .claude-plugin/plugin.json
-    skills/review/SKILL.md
-    skills/review/FORMAT.md
 ```
 
 - Mod: installed on machines running the Herdr app (macOS arm64). After
@@ -286,10 +292,6 @@ herdr-review/
   Herdr's home; exec has no stdin), highlighted with the bundled `bat`, then
   deleted. Remote machines need only git. Without `bin/bat` the diff shows
   uncoloured and the pane header says how to fix it.
-- Plugin: installed on every machine where Claude runs. For now locally:
-  `/plugin marketplace add /Users/nik/work/syna/herdr-review` →
-  `/plugin install review@herdr-review`. Remote machines hosting Herdr spaces
-  need a git remote (or a copy) later.
 
 ## Open technical risks
 

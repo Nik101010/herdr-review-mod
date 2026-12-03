@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, readReview, parseReview, addNote, editNote, deleteNote } from "./notes.js";
+import { reviewPath, readReview, parseReview, prepareReview, addNote, editNote, deleteNote } from "./notes.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -52,6 +52,7 @@ export default class ReviewPane {
     this.reviewText = null; // the review file as last read; null: none yet
     this.editor = null; // { note?: the edited note, side, from, to, code, state, error, saving }
     this.closed = false;
+    this.prepare(cx);
     this.refresh(cx);
     this.follow(cx);
   }
@@ -84,6 +85,15 @@ export default class ReviewPane {
         cx.notify();
       } while (this.again);
       this.loading = false;
+    });
+  }
+
+  // Writes the agent instructions and the review file's header.
+  prepare(cx) {
+    cx.spawn(async (cx) => {
+      try { await prepareReview(this.review); await this.loadNotes(); }
+      catch (e) { this.notesError = String(e.message ?? e); }
+      if (!this.closed) cx.notify();
     });
   }
 

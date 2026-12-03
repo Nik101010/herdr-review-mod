@@ -1,7 +1,7 @@
 // The review file: <repo>/.review/<name>.md, notes as `##` sections (SPEC.md).
 // The mod adds sections, edits a section's Note and deletes sections; every
 // other line (the agent's Comment, status, anything unknown) is kept as is.
-import { exec, readTextFile } from "herdr";
+import { exec, readTextFile, appHome } from "herdr";
 import { git } from "./git.js";
 import { fenceLanguage } from "./send.js";
 
@@ -10,6 +10,15 @@ export function reviewName(review) {
 }
 
 export const reviewPath = (review) => `${review.repo}/.review/${reviewName(review)}.md`;
+
+// How agents read the review file; the mod's instructions.md, copied next to it.
+const INSTRUCTIONS = "herdr-review-mod-instructions.md";
+
+// Under the review file's title: where an agent finds the instructions.
+const POINTER = [
+  "> If you do not remember how to process this file, read",
+  `> ${INSTRUCTIONS} in this folder first.`,
+].join("\n");
 
 // A section starts at a `## ` line outside code; the `---` before it belongs to it.
 function split(text) {
@@ -89,6 +98,7 @@ async function header(review) {
   const base = local ? "HEAD" : review.base;
   return [
     `# Review: ${local ? "local changes" : `${review.head} → ${review.base}`}`, "",
+    POINTER, "",
     `- mode: ${local ? "local" : "branches"}`,
     `- base: ${base} @ ${await short(review, base)}`,
     `- head: ${local ? "working tree" : `${review.head} @ ${await short(review, review.head)}`}`,
@@ -113,8 +123,8 @@ async function exclude(review) {
 
 // Writes through a temp file on the repo's machine. Arguments have a size
 // limit (128 KiB each on Linux), so long text goes in pieces.
-async function write(review, text) {
-  const path = reviewPath(review), tmp = `${path}.${Date.now()}.tmp`, on = review.machine;
+async function write(on, path, text) {
+  const tmp = `${path}.${Date.now()}.tmp`;
   const step = 16384;
   let r = await exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && : > "$1"', "sh", tmp], { on });
   for (let i = 0; r.code === 0 && i < text.length; i += step) {
@@ -123,7 +133,7 @@ async function write(review, text) {
   if (r.code === 0) r = await exec("mv", ["-f", tmp, path], { on });
   if (r.code !== 0) {
     await exec("rm", ["-f", tmp], { on }).catch(() => {});
-    throw new Error(r.stderr.trim() || "Couldn't write the review file.");
+    throw new Error(r.stderr.trim() || `Couldn't write ${path}.`);
   }
 }
 
@@ -136,17 +146,37 @@ async function update(review, change) {
     if (next === null || next === before) return;
     if (before === null) await exclude(review);
     if ((await readReview(review)) !== before) continue;
-    await write(review, next);
+    await write(review.machine, reviewPath(review), next);
     return;
   }
   throw new Error("The review file keeps changing; try again.");
+}
+
+// Files written before the pointer existed get it under their title.
+function withPointer(text) {
+  if (text.includes(INSTRUCTIONS)) return text;
+  return text.replace(/^(# .*\n)\n?/, `$1\n${POINTER}\n\n`);
+}
+
+// On opening a review: the instructions as this mod version has them, and the
+// review file (only its header until the first note).
+export async function prepareReview(review) {
+  const text = await readTextFile(`${appHome()}/mods/review/instructions.md`);
+  if (text === null) throw new Error("The mod's instructions.md is missing.");
+  const path = `${review.repo}/.review/${INSTRUCTIONS}`;
+  if ((await readTextFile(path, { on: review.machine })) !== text) {
+    await exclude(review);
+    await write(review.machine, path, text);
+  }
+  const head = await header(review);
+  await update(review, (current) => current === null ? head : withPointer(current));
 }
 
 // note: { path, side, from, to, code (text), note }.
 export async function addNote(review, note) {
   const head = await header(review);
   await update(review, (text) => {
-    const base = text ?? head;
+    const base = text === null ? head : withPointer(text);
     return `${base.replace(/\n*$/, "\n")}\n${section(note)}`;
   });
 }
@@ -165,7 +195,7 @@ function locate(sections, old) {
 function replaceSection(old, make) {
   return (text) => {
     if (text === null) return null;
-    const { head, sections } = split(text);
+    const { head, sections } = split(withPointer(text));
     const i = locate(sections, old);
     if (i < 0) throw new Error("The note is gone from the review file.");
     const next = make(sections[i]);
