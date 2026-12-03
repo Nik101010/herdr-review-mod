@@ -54,3 +54,14 @@ export async function localBase(root, on) {
 export async function verify(root, ref, on) {
   return (await git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], on)).ok;
 }
+
+// The repo's worktrees, main first: [{ path, branch }] (branch null when detached).
+export async function worktrees(root, on) {
+  const r = await git(root, ["worktree", "list", "--porcelain"], on);
+  if (!r.ok) return [];
+  return r.out.split("\n\n").map((block) => {
+    const path = block.match(/^worktree (.+)$/m)?.[1];
+    const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] ?? null;
+    return path && !/^(bare|prunable)/m.test(block) ? { path, branch } : null;
+  }).filter(Boolean);
+}

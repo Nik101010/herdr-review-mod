@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, props, closeOverlay, theme, spaces, panes, focused } from "herdr";
-import { repoRoot, branches, currentBranch, defaultBase, verify } from "./git.js";
+import { repoRoot, branches, currentBranch, defaultBase, verify, worktrees } from "./git.js";
 import { listReviews, branchPrefix, nextReview, checkName } from "./notes.js";
 
 // `herdr-app do` prints what a command made; run() returns nothing.
@@ -46,38 +46,67 @@ export default class StartDialog {
     this.field = null; // which input has the keyboard
     this.reviews = []; // existing review files in .review/
     this.current = null; // the checked-out branch
+    this.trees = []; // the repo's worktrees: [{ path, branch, label }]
+    this.tree = undefined; // the reviewed worktree's folder
     this.error = "";
     this.busy = false;
     this.base = this.input("base", "base branch (A)");
     this.head = this.input("head", "head branch (B)");
     this.file = this.input("file", "");
     this.request = this.input("request", "optional, e.g. !123 or a URL");
+    this.worktree = this.input("worktree", "worktree");
     cx.spawn(async (cx) => {
       try {
         this.root = await repoRoot(this.folder, this.on);
         if (this.root) {
           this.branches = await branches(this.root, this.on);
           this.base.set_value((await defaultBase(this.root, this.on, this.branches)) ?? "");
-          this.current = await currentBranch(this.root, this.on);
-          this.head.set_value(this.current ?? "");
-          this.reviews = await listReviews(this.root, this.on);
+          // Labels: paths relative to the main worktree, which is "main".
+          const all = await worktrees(this.root, this.on), main = all[0]?.path;
+          this.trees = all.map((w, i) => ({ ...w, label: i === 0 ? "main" : w.path.startsWith(`${main}/`) ? w.path.slice(main.length + 1) : w.path }));
+          const here = this.trees.find((w) => w.path === this.root) ?? this.trees[0];
+          if (here) this.worktree.set_value(here.label);
+          await this.pickTree(here?.path ?? this.root);
         }
       } catch (e) { this.root = null; this.error = String(e); }
       cx.notify();
     });
   }
 
+  // The worktree named in the field, if it names one.
+  namedTree() {
+    return this.trees.find((w) => w.label === this.worktree.value().trim()) ?? null;
+  }
+
+  // set_value() fires no "change": a picked suggestion calls this itself.
+  followTree(cx) {
+    const tree = this.namedTree();
+    if (tree && tree.path !== this.tree) cx.spawn(async (cx) => { await this.pickTree(tree.path); cx.notify(); });
+  }
+
+  // The reviewed worktree: its branch is the default head, its .review/ holds the files.
+  async pickTree(path) {
+    this.tree = path;
+    this.current = await currentBranch(path, this.on);
+    this.head.set_value(this.current ?? "");
+    this.reviews = await listReviews(path, this.on);
+  }
+
   input(name, placeholder) {
     const state = InputState.new({ placeholder });
     state.on("focus", (_e, cx) => { this.field = name; cx.notify(); });
     state.on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
-    state.on("change", (_e, cx) => { this.error = ""; cx.notify(); });
+    state.on("change", (_e, cx) => {
+      this.error = "";
+      if (name === "worktree") this.followTree(cx);
+      cx.notify();
+    });
     state.on("submit", (_e, cx) => this.start(cx));
     return state;
   }
 
   start(cx) {
-    if (this.busy || !this.root) return;
+    if (this.busy || !this.root || !this.tree) return;
     cx.spawn(async (cx) => {
       this.busy = true;
       this.error = "";
@@ -89,10 +118,15 @@ export default class StartDialog {
           const base = this.base.value().trim(), head = this.head.value().trim();
           if (!base || !head) throw new Error("Pick both branches.");
           if (base === head) throw new Error("Base and head are the same branch.");
-          for (const ref of [base, head]) if (!(await verify(this.root, ref, this.on))) throw new Error(`${ref} is not a branch or commit here.`);
+          for (const ref of [base, head]) if (!(await verify(this.tree, ref, this.on))) throw new Error(`${ref} is not a branch or commit here.`);
           review = { mode: "branches", base, head };
         }
-        review.repo = this.root;
+        if (this.trees.length > 1) {
+          const tree = this.namedTree();
+          if (!tree) throw new Error("Pick one of the worktrees.");
+          if (tree.path !== this.tree) await this.pickTree(tree.path);
+        }
+        review.repo = this.tree;
         review.machine = this.on;
         // Empty: a new review with the next number; an existing file continues.
         const typed = this.file.value().trim();
@@ -106,7 +140,9 @@ export default class StartDialog {
         if (this.target === "this") {
           ({ tab, terminal, pane: below } = this.here);
         } else {
-          // A plain shell: the reviewer decides which agent to start in it.
+          // A plain shell: the reviewer decides which agent to start in it. It starts
+          // in the dialog's repo folder, not the reviewed worktree: agents keep
+          // their sessions per folder, so resuming one works as usual.
           const shell = await app("tab.new", { space: this.space.id, folder: this.root, name });
           ({ tab, terminal } = shell);
           below = await paneOf(terminal, cx);
@@ -129,9 +165,11 @@ export default class StartDialog {
     return nextReview(branchPrefix(branch), this.reviews);
   }
 
+  // A field holding one of the options offers all the others.
   suggestions(state, options) {
     const typed = state.value().trim().toLowerCase();
-    return options.filter((b) => b.toLowerCase().includes(typed) && b !== state.value()).slice(0, 6);
+    const exact = options.some((b) => b.toLowerCase() === typed);
+    return options.filter((b) => (exact || b.toLowerCase().includes(typed)) && b !== state.value()).slice(0, 8);
   }
 
   textField(t, label, name, state, options = []) {
@@ -144,8 +182,18 @@ export default class StartDialog {
         div().id(`${name}-s-${i}`).px(10).py(3).rounded(5).text_size(12).text_color(t.foreground).cursor_pointer()
           .hover((s) => s.bg(t.hover))
           // Pick on press: a click would land after the input's blur hides the list.
-          .on_mouse_down("left", (_e, cx) => { state.set_value(b); cx.stop_propagation(); cx.notify(); })
+          .on_mouse_down("left", (_e, cx) => {
+            state.set_value(b);
+            if (name === "worktree") this.followTree(cx);
+            cx.stop_propagation(); cx.notify();
+          })
           .child(b))));
+  }
+
+  treeLabel() {
+    const w = this.trees.find((x) => x.label === this.worktree.value().trim());
+    const others = this.trees.length - 1;
+    return w ? `Worktree · ${w.branch ?? "detached"} · ${others} other${others === 1 ? "" : "s"}` : "Worktree · pick one";
   }
 
   // One segment of a two-way choice; `key` is the field it sets.
@@ -168,6 +216,7 @@ export default class StartDialog {
       .when(r === undefined, (el) => el.child(div().text_color(t.muted).child("…")))
       .when(r === null, (el) => el.child(div().text_color(t.muted).child(`${this.folder ?? "This folder"} is not in a git repository.`)))
       .when(Boolean(r), (el) => el
+        .when(this.trees.length > 1, (el) => el.child(this.textField(t, this.treeLabel(), "worktree", this.worktree, this.trees.map((w) => w.label))))
         .child(h_flex().gap(4).child(this.choice(t, "mode", "local", "Local changes")).child(this.choice(t, "mode", "branches", "Branches")))
         .when(this.mode === "local", (el) => el.child(div().text_color(t.muted)
           .child("HEAD compared with the working tree: staged, unstaged and untracked changes.")))

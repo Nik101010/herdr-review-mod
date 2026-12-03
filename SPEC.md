@@ -41,6 +41,15 @@ Two-dot (`A..B`) is not offered in v1.
 - Opens a dialog: choose *Local* or *Branches* (pick base A and head B).
   The repo is the active space's (focused pane's cwd, as the shipped mods do);
   the space may be on another machine (`exec(..., { on: space.machine })`).
+- **Worktree** (shown when the repo has more than one): which worktree is
+  reviewed. Defaults to the focused folder's; suggestions list the others by
+  path relative to the main worktree (e.g. `.claude/worktrees/<name>`), the
+  main one as `main`. Picking one makes its branch the default head and lists
+  its `.review/`. The review's `repo` is the worktree's folder: local mode
+  compares its HEAD with its working tree, the review file is saved in it,
+  while *New tab* still starts the shell in the dialog's repo folder (agents
+  such as Claude keep sessions per folder, so resume keeps working). Useful when the chat runs in the main
+  worktree while the agent works in another one.
 - **Review file** (optional): the file the notes go to. Suggestions list the
   existing files in `.review/` (picking one continues it); left empty, a new
   file with the next number is started (see Review file → Naming).
@@ -63,6 +72,9 @@ Two-dot (`A..B`) is not offered in v1.
   - The review pane resizes the split once so the chat gets the default
     height (see Sizes). Verified working.
 - Tab name: `review: <head> → <base>` or `review: local`.
+- Paths sent to the chat are relative to the chat terminal's folder: when
+  that is outside the reviewed worktree (e.g. the main worktree), they start
+  with the worktree's relative path, else its absolute path.
 - References are sent to the tab's start terminal, else its first terminal —
   whatever runs there (Claude, another agent, a shell).
 - Several reviews can run in parallel as separate tabs. Closing the review

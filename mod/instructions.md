@@ -13,6 +13,10 @@ This file is written by the mod and replaced when the mod changes; don't edit it
 - A trailing ` (old)` points at the **base** side. Read it with
   `git show <base>:<path>` (local: `git show HEAD:<path>`), not from the
   working file.
+- Paths are relative to the folder the chat runs in. When the reviewed repo
+  is another worktree (e.g. `.claude/worktrees/<name>/`), they start with
+  that folder; `- repo:` in the review file names the reviewed worktree, and
+  git commands such as `git show` run there with the path inside it.
 - Line numbers are those of the given side when the reference was made.
   If they no longer match, find the lines by the pasted code.
 

@@ -332,14 +332,22 @@ export default class ReviewPane {
   sendSelection(cx) {
     const term = this.terminal(), lines = this.selectedLines();
     if (!term || !lines.length) return;
-    const ref = reference(this.diff.path, this.sel.side, lines[0], lines.at(-1), this.selectedCode(lines));
+    const ref = reference(this.chatPath(this.diff.path, term), this.sel.side, lines[0], lines.at(-1), this.selectedCode(lines));
     this.sel = null;
     cx.spawn(async (cx) => { await pasteInto(term.terminal, ref, cx); });
   }
 
+  // A repo path as the chat terminal sees it: the review may be of a worktree
+  // while the chat runs in the main one (e.g. .claude/worktrees/<name>/).
+  chatPath(path, term) {
+    const repo = this.review.repo, cwd = term?.cwd;
+    if (!cwd || cwd === repo || cwd.startsWith(`${repo}/`)) return path;
+    return repo.startsWith(`${cwd}/`) ? `${repo.slice(cwd.length + 1)}/${path}` : `${repo}/${path}`;
+  }
+
   sendFile(cx) {
     const term = this.terminal();
-    if (term && this.diff) cx.spawn(async (cx) => { await pasteInto(term.terminal, `${this.diff.path} `, cx); });
+    if (term && this.diff) cx.spawn(async (cx) => { await pasteInto(term.terminal, `${this.chatPath(this.diff.path, term)} `, cx); });
   }
 
   // Starts the next version of the review file (e.g. after the agent
