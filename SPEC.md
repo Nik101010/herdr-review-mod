@@ -127,15 +127,29 @@ Two-dot (`A..B`) is not offered in v1.
 
 ## Agent interaction
 
-The agent is the terminal pane in the same tab (found via `panes()`); text is
-typed into it with `hc send <terminal> "<text>"` — never with Enter.
+References go to the chat terminal (the tab's start terminal, else its first
+terminal), whatever runs there.
 
-| Action                      | Injected text                                             |
+- **Select:** press on a line in the diff (anywhere on that side's row) to
+  select it; drag to extend; shift-press extends the current selection. A
+  selection belongs to one side. Filler rows have no line.
+- A **selection bar** appears at the bottom of that side: the reference, a
+  **Send to chat** button and ✕. (Notes add an *Add note* button there.)
+  Nothing is sent by just selecting.
+
+| Selection                   | Pasted text                                               |
 |-----------------------------|-----------------------------------------------------------|
-| Click a line number         | `src/auth/login.ts:42`                                    |
-| Select a range of lines     | `src/auth/login.ts:42-47` + the code in a fenced block    |
-| Line(s) on the old side     | same, suffixed ` (old)`                                   |
-| "Review file" button        | `Review notes are in .review/<name>.md`                   |
+| One line                    | `src/auth/login.ts:42 `                                   |
+| Several lines               | `src/auth/login.ts:42-47` + the code in a fenced block    |
+| On the old side             | same, suffixed ` (old)`                                   |
+
+- Text is **pasted, never submitted**: `hc send` always presses Enter and
+  Herdr has no "type text" command, so the mod puts the text on the
+  clipboard (`pbcopy`), focuses the chat terminal (`pane.focus {terminal}`),
+  runs `terminal.paste`, then restores the clipboard's previous text
+  (non-text clipboard content is lost). Focus stays in the chat.
+- Code in a fenced block has tabs expanded to spaces.
+- A "Review file" button that pastes the review file's path comes with notes.
 
 ## Notes
 

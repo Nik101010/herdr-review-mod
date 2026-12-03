@@ -1,9 +1,10 @@
-// The review pane: file list and side-by-side diff (step 4), above the chat terminal.
+// The review pane: file list and side-by-side diff, above the chat terminal.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
+import { reference, pasteInto } from "./send.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -40,6 +41,9 @@ export default class ReviewPane {
     this.listWidth = null; // px; null: LIST_SHARE of the pane
     this.split = 0.5; // the old side's share of the diff area
     this.drag = null; // "list" | "sides" while a divider is dragged
+    this.scroll = VirtualListScrollHandle.new(); // the diff's vertical position
+    this.sel = null; // selected lines: { side: 0 old | 1 new, from, to } as row indexes
+    this.selecting = false; // while the mouse is down on the diff
     this.closed = false;
     this.refresh(cx);
     this.follow(cx);
@@ -75,7 +79,10 @@ export default class ReviewPane {
   }
 
   select(path, cx) {
-    if (this.selected !== path) { this.selected = path; this.diff = null; this.x = [0, 0]; }
+    if (this.selected !== path) {
+      this.selected = path; this.diff = null; this.x = [0, 0]; this.sel = null;
+      this.scroll.scroll_to_item(0);
+    }
     this.loadDiff(cx);
   }
 
@@ -180,6 +187,36 @@ export default class ReviewPane {
     }
   }
 
+  // The diff row under a y position (px from the top of the diff area).
+  rowAt(y) {
+    const n = this.diff?.rows?.length ?? 0, content = this.scroll.content_size().height;
+    // Rows are drawn at whole device pixels: at zoom 1.2 a 26 px row is 31 device
+    // px, i.e. 25.83 px. The list's own height tells the real row height.
+    const rh = n && content > 0 ? content / n : rowHeight(settings().font_size ?? 13);
+    return Math.min(n - 1, Math.max(0, Math.floor((y + this.scroll.offset().y) / rh)));
+  }
+
+  // The selection's line numbers on its side (filler rows have none).
+  selectedLines() {
+    const { side, from, to } = this.sel, rows = this.diff.rows;
+    const out = [];
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+      const n = side === 0 ? rows[i].o : rows[i].n;
+      if (n) out.push(n);
+    }
+    return out;
+  }
+
+  sendSelection(cx) {
+    const term = this.terminal(), lines = this.selectedLines();
+    if (!term || !lines.length) return;
+    const side = this.sel.side, text = side === 0 ? this.diff.old : this.diff.new;
+    const code = lines.map((n) => text[n - 1].map((s) => s.text).join("")).join("\n");
+    const ref = reference(this.diff.path, side, lines[0], lines.at(-1), code);
+    this.sel = null;
+    cx.spawn(async (cx) => { await pasteInto(term.terminal, ref, cx); });
+  }
+
   fileRow(row, t) {
     const pad = 8 + row.depth * 12;
     if (row.type === "dir") {
@@ -230,6 +267,27 @@ export default class ReviewPane {
         }))));
   }
 
+  // What the selection refers to, and what to do with it.
+  selectionBar(t, size) {
+    const lines = this.selectedLines(), side = this.sel.side;
+    const label = !lines.length ? "No lines on this side"
+      : `${this.diff.path}:${lines[0]}${lines.length > 1 ? `-${lines.at(-1)}` : ""}${side === 0 ? " (old)" : ""}`;
+    const button = (id, text, action, enabled = true) => div().id(id).px(8).py(2).rounded(5).text_size(12)
+      .when(enabled, (el) => el.cursor_pointer().bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.85)))
+      .when(!enabled, (el) => el.bg(t.raised).text_color(t.dim))
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (enabled) action(cx); cx.notify(); })
+      .child(text);
+    return h_flex().absolute().bottom(12).left((side ? size.old + HANDLE : 0) + 12).gap(8).items_center()
+      .px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
+      .font_family(settings().ui_font ?? "Geist").text_size(12)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(div().text_color(t.foreground).max_w(Math.max(120, (side ? size.new : size.old) - 260)).truncate().child(label))
+      .child(button("sel-send", "Send to chat", (cx) => this.sendSelection(cx), lines.length > 0 && Boolean(this.terminal())))
+      .child(div().id("sel-clear").px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.sel = null; cx.notify(); })
+        .child("✕"));
+  }
+
   diffView(t, size) {
     const width = size.diff;
     const d = this.diff, font = settings().font_size ?? 13, cw = charWidth(font);
@@ -244,10 +302,12 @@ export default class ReviewPane {
     const maxX = d.longest.map((chars, i) => Math.max(0, Math.ceil(chars * cw) + 16 - columns[i]));
     this.x = this.x.map((x, i) => Math.min(x, maxX[i])); // a wider side needs less scrolling
     const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${d.path}`;
-    const row = (r) => h_flex().w_full().h_full()
-      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, r.kind === "del" || r.kind === "change" ? red : null, gutter, size.old, t))
+    const sel = this.sel, lo = sel ? Math.min(sel.from, sel.to) : -1, hi = sel ? Math.max(sel.from, sel.to) : -1;
+    const picked = (i, side) => sel?.side === side && i >= lo && i <= hi;
+    const row = (r, i) => h_flex().w_full().h_full()
+      .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, picked(i, 0) && r.o ? t.selection : r.kind === "del" || r.kind === "change" ? red : null, gutter, size.old, t))
       .child(div().w(HANDLE).h_full().flex_none())
-      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, r.kind === "add" || r.kind === "change" ? green : null, gutter, size.new, t));
+      .child(this.cell(d.new[r.n - 1] ?? [], r.n, 1, picked(i, 1) && r.n ? t.selection : r.kind === "add" || r.kind === "change" ? green : null, gutter, size.new, t));
     const bar = (which) => {
       const column = columns[which];
       if (!maxX[which] || !column) return null;
@@ -257,6 +317,16 @@ export default class ReviewPane {
     };
     return div().id("review-diff").relative().w(width).flex_none().h_full().bg(t.background)
       .font_family(settings().font_family ?? "JetBrains Mono").text_size(font)
+      // Press selects a line on the side under the pointer; drag extends it,
+      // shift-press extends the current selection.
+      .on_mouse_down("left", (e, cx) => {
+        const zoom = settings().zoom ?? 1, x = (e.local_position?.x ?? 0) / zoom, y = (e.local_position?.y ?? 0) / zoom;
+        const side = x < size.old + HANDLE / 2 ? 0 : 1, row = this.rowAt(y);
+        if (e.modifiers?.shift && this.sel?.side === side) this.sel.to = row;
+        else this.sel = { side, from: row, to: row };
+        this.selecting = true;
+        cx.notify();
+      })
       .on_scroll_wheel((e, cx) => {
         let dx = e.delta.x;
         if (!dx && e.modifiers?.shift) dx = e.delta.y;
@@ -267,9 +337,10 @@ export default class ReviewPane {
         if (x !== this.x[which]) { this.x[which] = x; cx.notify(); }
       })
       .child(v_virtual_list(id, d.rows.length, rowHeight(font), (i) => String(i),
-        (range) => d.rows.slice(range.start, range.end).map(row)).size_full())
+        (range) => d.rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
       .children([bar(0), bar(1)].filter(Boolean))
+      .when(Boolean(sel) && !this.selecting, (el) => el.child(this.selectionBar(t, size)))
       // The old|new divider lies over the rows, so it works wherever you grab it.
       .child(div().absolute().top(0).bottom(0).left(size.old)
         .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; })));
@@ -299,13 +370,21 @@ export default class ReviewPane {
         .child(div().text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`)))
       .child(h_flex().id("review-body").flex_1().min_h(0).overflow_hidden()
         .on_window_mouse_move((e, cx) => {
+          if (this.selecting) {
+            if (e.pressed_button !== "left") { this.selecting = false; cx.notify(); return; }
+            const row = this.rowAt(e.local_position.y / (settings().zoom ?? 1));
+            if (row !== this.sel.to) { this.sel.to = row; cx.notify(); }
+            return;
+          }
           if (!this.drag) return;
           // Released outside the window: no up event came, so stop on the next move.
           if (e.pressed_button !== "left") { this.drag = null; cx.notify(); return; }
           this.dragTo(e.local_position.x / (settings().zoom ?? 1), size);
           cx.notify();
         })
-        .on_window_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; cx.notify(); } })
+        .on_window_mouse_up("left", (_e, cx) => {
+          if (this.drag || this.selecting) { this.drag = null; this.selecting = false; cx.notify(); }
+        })
         .child(this.fileList(t, size.list))
         .child(this.divider("divider-list", "list", t, () => { this.listWidth = null; }))
         .child(this.diffView(t, size)));
