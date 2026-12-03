@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Review",
+  "overlay": { "kind": "dialog", "width": 480, "height": 500 },
+  "palette": [
+    { "title": "Start review", "command": "mod.open", "args": { "name": "review" }, "words": "diff code review compare branches" }
+  ]
+}

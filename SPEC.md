@@ -1,0 +1,294 @@
+# herdr-review — Spec
+
+A Herdr mod for reviewing code changes side by side with a Claude agent in the
+same tab, plus a Claude Code plugin whose skill teaches the agent the review
+file format.
+
+Status: design agreed, not built. Open technical risks are listed at the end.
+
+## Goals
+
+- Review either **local changes** or **two branches** without leaving Herdr.
+- See every changed file; open one in a side-by-side old/new view with
+  highlighted changes and syntax highlighting on both sides.
+- Talk about the diff with an agent in a terminal below the diff; push
+  references to lines or code blocks into the chat with a click.
+- Attach notes to lines. Notes are stored in a Markdown review file that the
+  agent later turns into final comments and posts.
+
+## Non-goals
+
+- No code-host integration in the mod (no `gh`, `glab`, PR fetching).
+  PRs are checked out locally before reviewing; posting is done by the agent
+  with whatever tooling the machine has.
+- No rules about comment wording. Tone and conventions are the concrete
+  project's business; the skill only specifies the file format.
+- No keyboard shortcuts in v1. Added later, per action, when missed.
+- No remembered sizes across reviews.
+
+## Diff modes
+
+| Mode     | Old side                   | New side                                       |
+|----------|----------------------------|------------------------------------------------|
+| Local    | `HEAD`                     | working tree (staged + unstaged + untracked)   |
+| Branches | `git merge-base A B`       | `B` (i.e. `git diff A...B`)                    |
+
+Two-dot (`A..B`) is not offered in v1.
+
+## Starting a review
+
+- Palette entry **Start review** (declared in `mod.json` `palette`).
+- Opens a dialog: choose *Local* or *Branches* (pick base A and head B).
+  The repo is the active space's (focused pane's cwd, as the shipped mods do);
+  the space may be on another machine (`exec(..., { on: space.machine })`).
+- **Open in** *This tab* or *New tab*. *This tab* needs a focused terminal
+  pane and is the default when it is the tab's only pane (a split only divides
+  that pane); otherwise *New tab* is the default.
+  - This tab: rename the tab, split the focused terminal's pane with the
+    review mod, swap so the review is on top. The terminal (and whatever runs
+    in it) becomes the chat area.
+  - New tab: `tab.new { space, folder: repo, name }` starts a **plain shell**
+    in the repo folder (no agent is started automatically), then split and
+    swap the same way. `tab.new` reports no pane id; the dialog finds it via
+    the terminal in `panes()`.
+  - Commands go through `herdr-app do` (it prints ids; `run()` returns nothing).
+  - Review pane props: `{ review: { mode, base, head, repo, machine }, tab,
+    terminal, opened }`.
+  - The review pane resizes the split once so the chat gets the default
+    height (see Sizes). Verified working.
+- Tab name: `review: <head> → <base>` or `review: local`.
+- References are sent to the tab's start terminal, else its first terminal —
+  whatever runs there (Claude, another agent, a shell).
+- Several reviews can run in parallel as separate tabs. Closing the review
+  pane ends the review session; the review file stays.
+
+## Layout
+
+```
+┌ review: feature/login → main ─────────────────────────────────────┐
+│┌─────────────────────────────────────────────────────────────────┐│
+││ files        │ old                     │ new                     ││  review mod pane
+││              │                         │                         ││
+│└─────────────────────────────────────────────────────────────────┘│
+│┌─────────────────────────────────────────────────────────────────┐│
+││ terminal (shell, Claude, …)                                     ││  terminal pane
+│└─────────────────────────────────────────────────────────────────┘│
+└───────────────────────────────────────────────────────────────────┘
+```
+
+- File list and diff are **one mod pane** with an internal split, so they stay
+  together under zoom/close/move. The agent terminal is a regular Herdr pane
+  below it.
+
+### Sizes
+
+| Part            | Default                     | Resized by                  |
+|-----------------|-----------------------------|-----------------------------|
+| File list       | ~12 % of the pane width     | mod-internal drag handle    |
+| Old / new       | 50:50 of the remaining width| mod-internal drag handle    |
+| Agent chat      | ~28 % of the tab height     | Herdr split (native drag)   |
+| Diff area       | ~72 % of the tab height     | Herdr split (native drag)   |
+
+- Every new review starts with these defaults; changes live only in that tab.
+- Mod-internal parts (file list, old side, new side) can be dragged to **0**.
+  A thin grab strip remains at the edge to drag them back; double-click the
+  strip (or the divider) restores the default.
+- Herdr split: dragged natively; `pane.zoom` gives the whole tab to either
+  pane. Herdr shrinks a pane down to its header (verified, fine); zoom hides it fully.
+- Drags use `on_window_mouse_move` / `on_window_mouse_up` so they keep
+  tracking outside the handle.
+
+## File list
+
+- All files changed in the selected mode, as a folder tree; per file the
+  change kind (added, modified, deleted) and +/- counts.
+- Files with notes are marked.
+- Clicking a file opens it in the diff view. Refreshes when the repo changes
+  (`watchFolder` locally, polling for remote spaces), like the shipped
+  `changes` mod.
+
+## Diff view
+
+- Two columns, old and new, in **one** virtual list so they always scroll
+  together. Rows are aligned: unchanged lines side by side, removed lines only
+  left, added lines only right, filler rows where a side has no line.
+  Modified line pairs are shown on the same row.
+- Changed lines get a background tint (removed / added); line numbers per side.
+- Syntax highlighting on both sides, from full-file highlighting so multi-line
+  constructs (comments, strings) are correct. bat theme: **Monokai
+  Extended** in dark appearance, **GitHub** in light appearance
+  (`settings().dark`), both true colour.
+- Long lines scroll horizontally **per column, independently**: trackpad
+  swipe or Shift+wheel scrolls the column under the pointer. Line numbers stay
+  fixed. Each column shows its own position bar. (Vertical scrolling is shared
+  so rows stay aligned.)
+- Lines with notes show a marker; hovering/clicking it shows the note.
+
+## Agent interaction
+
+The agent is the terminal pane in the same tab (found via `panes()`); text is
+typed into it with `hc send <terminal> "<text>"` — never with Enter.
+
+| Action                      | Injected text                                             |
+|-----------------------------|-----------------------------------------------------------|
+| Click a line number         | `src/auth/login.ts:42`                                    |
+| Select a range of lines     | `src/auth/login.ts:42-47` + the code in a fenced block    |
+| Line(s) on the old side     | same, suffixed ` (old)`                                   |
+| "Review file" button        | `Review notes are in .review/<name>.md`                   |
+
+## Notes
+
+- Add a note on a line or selected range (right-click → *Add note*, or a
+  button on the selection). A small input dialog asks for the note text.
+- Edit and delete notes from the diff view.
+- The mod re-reads the review file when it changes, so edits made by the agent
+  (status, Comment, edited Note) show up.
+
+## Review file
+
+Location: `<repo>/.review/<name>.md`, one file per review.
+
+- `<name>`: `local` or `<head>..<base>` with `/` replaced by `-`
+  (e.g. `feature-login..main`).
+- On first write the mod adds `.review/` to `.git/info/exclude` if missing.
+  It never touches `.gitignore`.
+
+### Format
+
+````markdown
+# Review: feature/login → main
+
+- mode: branches
+- base: main @ a1b2c3d
+- head: feature/login @ e4f5g6h
+- repo: /path/to/repo
+
+---
+
+## src/auth/login.ts:42-47
+- side: new
+- status: note
+
+```ts
+<selected lines, verbatim, as they were when the note was written>
+```
+
+**Note:** <the reviewer's words>
+
+**Comment:** <final comment text>
+````
+
+Header:
+- `mode`: `local` | `branches`
+- `base`: `<ref> @ <short sha>`; local mode: `HEAD @ <sha>`
+- `head`: `<ref> @ <short sha>`; local mode: `working tree`
+- `repo`: absolute path on the machine the repo lives on
+
+Each note is one `##` section, separated by `---`:
+- Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
+  given side at the time of writing.
+- `side`: `new` | `old`.
+- `status`: see below.
+- Code block: the referenced lines, verbatim. Language tag from the file
+  extension. This anchors the note when line numbers drift (especially in
+  local mode).
+- `**Note:**` the reviewer's text. Written by the mod; edited by the agent only
+  when asked.
+- `**Comment:**` the final text to post. Absent until the agent drafts it.
+
+### Status flow
+
+| status    | meaning                                         | set by |
+|-----------|-------------------------------------------------|--------|
+| `note`    | only the reviewer's Note exists                 | mod    |
+| `drafted` | agent wrote a Comment and presented it          | agent  |
+| `posted`  | Comment was posted to the code host             | agent  |
+
+- The mod only ever writes `note`; it displays the other states.
+- Posting happens when the reviewer says the whole review is finished: the
+  agent presents all `drafted` comments, posts them, marks each `posted`.
+  Failed posts stay `drafted`, so a retry only covers those.
+
+### Ownership
+
+| Part                                  | Written by                  |
+|---------------------------------------|-----------------------------|
+| Header, heading, side, code, Note     | mod (agent edits on request)|
+| `status: note`                        | mod                         |
+| Comment, `drafted`, `posted`          | agent                       |
+
+Both sides must keep unknown lines intact when rewriting a section.
+
+## Claude Code skill
+
+Content: **only the review file format and status flow** above, plus how to
+read references:
+
+- `path:N` / `path:A-B` refer to the new side; `(old)` refers to the base
+  version → read it with `git show <base>:<path>`, not the working file.
+- Full context from the header: `git diff <base>...<head> -- <path>`
+  (branches) or `git diff HEAD -- <path>` (local).
+- If line numbers no longer match, locate the note by its code excerpt.
+- Don't change source code during a review unless asked.
+- Never commit `.review/`.
+
+No comment style, no host-specific posting instructions — those come from the
+project and the machine.
+
+## Repo and distribution
+
+One personal git repo (private identity, no remote for now):
+
+```
+herdr-review/
+  SPEC.md
+  mod/                          → symlink to ~/.config/herdr-app/mods/review
+    main.js, mod.json, …
+    bin/bat                     (git-ignored, from scripts/fetch-bat.sh)
+  scripts/
+    fetch-bat.sh                pinned bat release + SHA-256, macOS arm64
+  .claude-plugin/
+    marketplace.json
+  plugins/review/
+    .claude-plugin/plugin.json
+    skills/review/SKILL.md
+    skills/review/FORMAT.md
+```
+
+- Mod: installed on machines running the Herdr app (macOS arm64). After
+  cloning, run `scripts/fetch-bat.sh`; nothing is installed globally.
+- Syntax highlighting always runs on the Mac: file contents are read from the
+  repo's machine (`git show` / `readTextFile` with `on`), written to a temp
+  file in `~/.config/herdr-app/.review-tmp/` (mods may only write under
+  Herdr's home; exec has no stdin), highlighted with the bundled `bat`, then
+  deleted. Remote machines need only git. Without `bin/bat` the diff shows
+  uncoloured and the pane header says how to fix it.
+- Plugin: installed on every machine where Claude runs. For now locally:
+  `/plugin marketplace add /Users/nik/work/syna/herdr-review` →
+  `/plugin install review@herdr-review`. Remote machines hosting Herdr spaces
+  need a git remote (or a copy) later.
+
+## Open technical risks
+
+1. **Syntax highlighting.** Herdr's `Editor` widget can't paint line
+   backgrounds or sync two scroll positions, so the diff draws its own rows.
+   Plan: run `bat` on the full old and new file with the `ansi` theme, parse
+   the ANSI SGR output into coloured spans, and map ANSI colours to
+   `theme().ansi0..15` so highlighting follows the Herdr theme. `bat` runs
+   locally (`exec` has no stdin: file contents are fetched with `git show` /
+   `readTextFile`, written to a temp file, then highlighted).
+   **Verified (spike, 2026-12-03):** works. 331 lines → bat 56 ms, parse
+   10 ms, ~4.6k spans rendered as one element per span in a virtual list,
+   smooth. bat alone: ~0.05 s for 2–4k lines, 0.33 s for 22k lines.
+   The `ansi` theme has too few colours (comments and strings share green),
+   so a true-colour theme is used. (bat 0.27 has no "Visual Studio Dark+": an
+   unknown theme silently falls back to the default, Monokai Extended.) bat run from Herdr doesn't detect true
+   colour and falls back to 256 colours: run it as
+   `env COLORTERM=truecolor bat …`. Horizontal scrolling is done by the mod
+   (`on_scroll_wheel` + shifting each column's content), not by a scroll
+   container, because both columns live in one vertical virtual list.
+2. **Default split height.** Herdr splits 50:50; `pane.resize` moves by px.
+   The mod measures its own height after the split and resizes to ~72/28.
+   **Verified:** works.
+3. **Zero-height Herdr pane.** **Verified:** a pane shrinks down to its
+   header, which is fine.
