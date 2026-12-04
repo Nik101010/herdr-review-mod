@@ -13,6 +13,9 @@ This file is written by the mod and replaced when the mod changes; don't edit it
 - A trailing ` (old)` points at the **base** side. Read it with
   `git show <base>:<path>` (local: `git show HEAD:<path>`), not from the
   working file.
+- `Note <review file> › <heading> ("<start of the note>…")` points at a note
+  in the review file: the section with that `##` heading (several may share
+  it; the quoted start of its Note tells them apart).
 - Paths are relative to the folder the chat runs in. When the reviewed repo
   is another worktree (e.g. `.claude/worktrees/<name>/`), they start with
   that folder; `- repo:` in the review file names the reviewed worktree, and
@@ -101,6 +104,7 @@ Each note is one `##` section, preceded by a `---` line:
 | `note`    | only the reviewer's Note exists            | mod    |
 | `drafted` | you wrote a Comment and presented it       | you    |
 | `posted`  | the Comment was posted to the code host    | you    |
+| `discarded` | not to be posted (e.g. found irrelevant) | reviewer, or you when agreed |
 
 - Drafting: write the `**Comment:**`, set `status: drafted`, show the reviewer
   the drafts.
@@ -108,15 +112,18 @@ Each note is one `##` section, preceded by a `---` line:
   present all `drafted` comments, post them, set each posted one to
   `status: posted` and record its `remote`. A failed post stays `drafted`, so
   a retry only covers those.
-- Never post a note that is still `note`.
+- Never post a note that is still `note`, nor a `discarded` one.
+- `discarded`: the reviewer marks it in the mod, or you set it when you and
+  the reviewer agree the note doesn't matter (say why in the Discussion).
+  The reviewer may set a discarded note back to `note`.
 
 ### Ownership
 
 | Part                                  | Written by               |
 |---------------------------------------|--------------------------|
 | Header, heading, side, code, Note     | mod (you only when asked)|
-| `status: note`                        | mod                      |
-| Comment, `drafted`, `posted`          | you                      |
+| `status: note`, `discarded`           | mod                      |
+| Comment, `drafted`, `posted`          | you (`discarded` when agreed) |
 | `remote`, Discussion, `request`       | you                      |
 
 - Edit sections in place. Keep lines you don't know about intact, and don't

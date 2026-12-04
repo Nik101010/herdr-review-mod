@@ -282,6 +282,13 @@ export async function editNote(review, old, note) {
   }));
 }
 
+// Sets the `- status:` line (after the heading when there is none).
+export async function setStatus(review, old, status) {
+  await update(review, replaceSection(old, (raw) => /^- status:.*$/m.test(raw)
+    ? raw.replace(/^- status:.*$/m, `- status: ${status}`)
+    : raw.replace(/^(## .*)$/m, `$1\n- status: ${status}`)));
+}
+
 export async function deleteNote(review, old) {
   await update(review, replaceSection(old, () => null));
 }

@@ -148,11 +148,20 @@ Two-dot (`A..B`) is not offered in v1.
   so rows stay aligned.)
 - Lines with notes show a marker; clicking the line shows its notes. With
   several notes on a line the marker shows a count and the colour of the least
-  advanced status (note → drafted → posted).
-- A toolbar above the diff: the file path, previous/next change block,
-  previous/next note, *→ chat* (pastes the file's path into the chat),
-  and *Go to line* (a number means the new side, `o120`
-  the old side). Navigation stays within the file.
+  advanced status (note → drafted → posted → discarded).
+- A toolbar above the diff: the file path, *Diff | File*, *File note*,
+  *→ chat* (pastes the file's path into the chat), previous/next change
+  block, previous/next note, *Search* and *Go to line* (a number means the
+  new side, `o120` the old side). Navigation stays within the file.
+- *File* shows the whole new file instead of the diff (changed lines keep
+  their green tint); selecting, notes and → chat work the same. The view stays
+  on the same line when switching.
+- *Search*: case-insensitive text in the open file (both sides in the diff,
+  the new file in *File*). Matches are highlighted, the counter shows
+  `current/total`, ↑↓ or Enter jump to the previous/next hit and select its
+  line.
+- The header and the toolbar keep to one line; their ⋯ button wraps them
+  onto several lines so every button can be reached in a narrow pane.
 
 ## Agent interaction
 
@@ -187,13 +196,22 @@ terminal), whatever runs there.
 - File notes: *File note* in the diff toolbar shows the file's notes (count
   and status colour on the button) and *Add file note*.
 - Noted lines get a marker in the gutter, coloured by status (note: accent,
-  drafted: yellow, posted: green); the file list shows a note count per file.
+  drafted: yellow, posted: green, discarded: red); the file list shows a note
+  count per file and status.
 - Selecting a noted line shows its notes (status, Note, Comment if drafted)
-  above the selection bar, with *Edit* and *Delete*.
+  above the selection bar, with *→ chat*, *Edit*, *Discard* (or *Restore*:
+  back to `drafted` with a Comment, else `note`) and *Delete*.
+- A note's *→ chat* pastes `Note .review/<file> › <heading> ("<start of the
+  Note>…")`, so the agent can find it to talk about it.
 - When line numbers drift (local edits), a note is shown where its code
   excerpt now is (the nearest match); the file itself isn't rewritten.
-- The header shows the note count and *Review file → chat*, which pastes the
-  review file's path into the chat.
+- The header shows `Notes ● n | ● n | ● n` (note, drafted, posted; discarded
+  when there are any). A click lists every note (status dot, `path:line`,
+  start of the Note) in file-list order; picking one opens its file and
+  selects its lines (file notes: their panel). Notes on files outside the diff
+  are listed but can't be opened.
+- *Review file → chat* in the header pastes the review file's path into the
+  chat.
 - The mod re-reads the review file when it changes, so edits made by the agent
   (status, Comment, edited Note) show up. Writes re-read first and retry if the
   file changed meanwhile.
@@ -291,8 +309,10 @@ Each note is one `##` section, separated by `---`:
 | `note`    | only the reviewer's Note exists                 | mod    |
 | `drafted` | agent wrote a Comment and presented it          | agent  |
 | `posted`  | Comment was posted to the code host             | agent  |
+| `discarded` | not to be posted (found irrelevant)           | reviewer in the mod, or agent when agreed |
 
-- The mod only ever writes `note`; it displays the other states.
+- The mod writes `note` and `discarded` (and restores a discarded note); it
+  displays the other states.
 - Posting happens when the reviewer says the whole review is finished: the
   agent presents all `drafted` comments, posts them, marks each `posted`.
   Failed posts stay `drafted`, so a retry only covers those.
@@ -302,7 +322,7 @@ Each note is one `##` section, separated by `---`:
 | Part                                  | Written by                  |
 |---------------------------------------|-----------------------------|
 | Header, heading, side, code, Note     | mod (agent only when asked)|
-| `status: note`                        | mod                         |
+| `status: note`, `discarded`           | mod (agent: `discarded` when agreed) |
 | Comment, `drafted`, `posted`          | agent                       |
 | `remote`, Discussion                  | agent                       |
 | `request`                             | start dialog or agent       |

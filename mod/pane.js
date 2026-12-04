@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, listReviews, nextVersion } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion } from "./notes.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -23,8 +23,8 @@ const REMOTE_POLL = 10000;
 // Diff rows are 1.8 lines tall; a code character is about 0.62 em wide.
 const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 0.62;
 
-// Marker colours by note status, least advanced first.
-const STATUS = { note: "accent", drafted: "ansi3", posted: "ansi2" };
+// Marker colours by note status, least advanced first; discarded is done too.
+const STATUS = { note: "accent", drafted: "ansi3", posted: "ansi2", discarded: "ansi1" };
 const ORDER = Object.keys(STATUS);
 const rank = (status) => { const i = ORDER.indexOf(status); return i < 0 ? -1 : i; };
 
@@ -69,6 +69,16 @@ export default class ReviewPane {
     this.filterInput.on("change", (_e, cx) => { this.filter = this.filterInput.value(); cx.notify(); });
     this.lineInput = InputState.new({ placeholder: "Line" });
     this.lineInput.on("submit", (_e, cx) => this.goToLine(this.lineInput.value(), cx));
+    this.preview = false; // the new file instead of the diff
+    this.search = ""; // text searched in the open file
+    this.hit = -1; // the current search hit
+    this.searchInput = InputState.new({ placeholder: "Search" });
+    this.searchInput.on("change", (_e, cx) => { this.search = this.searchInput.value(); this.hit = -1; cx.notify(); });
+    this.searchInput.on("submit", (_e, cx) => this.stepSearch(1, cx));
+    this.notesOpen = false; // the list of all notes, under the header
+    this.pending = null; // a note to show once its file's diff is loaded
+    this.wide = { header: false, toolbar: false }; // bars wrapped onto several lines
+    this.headerHeight = 30;
     this.closed = false;
     this.prepare(cx);
     this.refresh(cx);
@@ -81,6 +91,7 @@ export default class ReviewPane {
     this.editor?.state.release();
     this.filterInput.release();
     this.lineInput.release();
+    this.searchInput.release();
   }
 
   refresh(cx) {
@@ -134,7 +145,7 @@ export default class ReviewPane {
   select(path, cx) {
     if (this.selected !== path) {
       this.closeEditor();
-      this.selected = path; this.diff = null; this.x = [0, 0]; this.sel = null; this.nav = null; this.fileNotes = false;
+      this.selected = path; this.diff = null; this.x = [0, 0]; this.sel = null; this.nav = null; this.fileNotes = false; this.hit = -1;
       this.scroll.scroll_to_item(0);
     }
     this.loadDiff(cx);
@@ -154,6 +165,7 @@ export default class ReviewPane {
         const plain = (lines) => lines.map((spans) => spans.map((s) => s.text).join(""));
         this.diff = { path: file.path, ...d, text: [plain(d.old), plain(d.new)] };
         this.diffError = "";
+        if (this.pending) cx.timer.after(50, (cx) => this.showPending(cx));
       } catch (e) {
         if (seq !== this.diffSeq || this.closed) return;
         this.diffError = String(e.message ?? e);
@@ -242,16 +254,33 @@ export default class ReviewPane {
     }
   }
 
+  // The rows shown: the diff's, or in preview the new file's lines, untinted
+  // (`changed` keeps the change jumps working).
+  rows() {
+    const d = this.diff;
+    if (!this.preview) return d.rows;
+    return d.fileRows ??= d.rows.filter((r) => r.n).map((r) => ({ kind: "same", changed: r.kind !== "same", o: null, n: r.n }));
+  }
+
+  // Line number → row index, per side, for the rows shown.
+  rowIndex() {
+    const key = this.preview ? "fileRowOf" : "rowOf";
+    if (this.diff[key]) return this.diff[key];
+    const rowOf = this.diff[key] = [new Map(), new Map()];
+    this.rows().forEach((r, i) => { if (r.o) rowOf[0].set(r.o, i); if (r.n) rowOf[1].set(r.n, i); });
+    return rowOf;
+  }
+
   // Rows are drawn at whole device pixels: at zoom 1.2 a 26 px row is 31 device
   // px, i.e. 25.83 px. The list's own height tells the real row height.
   rowPx() {
-    const n = this.diff?.rows?.length ?? 0, content = this.scroll.content_size().height;
+    const n = this.diff?.rows ? this.rows().length : 0, content = this.scroll.content_size().height;
     return n && content > 0 ? content / n : rowHeight(settings().font_size ?? 13);
   }
 
   // The diff row under a y position (px from the top of the diff area).
   rowAt(y) {
-    const n = this.diff?.rows?.length ?? 0;
+    const n = this.diff?.rows ? this.rows().length : 0;
     return Math.min(n - 1, Math.max(0, Math.floor((y + this.scroll.offset().y) / this.rowPx())));
   }
 
@@ -272,14 +301,14 @@ export default class ReviewPane {
 
   // First rows of the open file's change blocks.
   blocks() {
-    const rows = this.diff.rows;
-    return rows.flatMap((r, i) => r.kind !== "same" && (i === 0 || rows[i - 1].kind === "same") ? [i] : []);
+    const rows = this.rows();
+    const changed = (r) => r.changed ?? r.kind !== "same";
+    return rows.flatMap((r, i) => changed(r) && (i === 0 || !changed(rows[i - 1])) ? [i] : []);
   }
 
   // Rows where the open file's line notes start, with the note's line range as a selection.
   noteRows() {
-    const rowOf = this.diff.rowOf ??= [new Map(), new Map()];
-    if (!rowOf[0].size && !rowOf[1].size) this.diff.rows.forEach((r, i) => { if (r.o) rowOf[0].set(r.o, i); if (r.n) rowOf[1].set(r.n, i); });
+    const rowOf = this.rowIndex();
     const out = [];
     for (const side of [0, 1]) for (const p of this.placed()[side]) {
       const from = rowOf[side].get(p.from), to = rowOf[side].get(p.to) ?? from;
@@ -300,12 +329,13 @@ export default class ReviewPane {
 
   // "120": line 120 on the new side; "o120": on the old side.
   goToLine(text, cx) {
-    const m = text.trim().match(/^(o)?\s*(\d+)$/i), d = this.diff;
-    if (!m || !d?.rows?.length) return;
-    const side = m[1] ? 0 : 1, line = +m[2], key = side ? "n" : "o";
-    let row = d.rows.findIndex((r) => r[key] === line);
+    const m = text.trim().match(/^(o)?\s*(\d+)$/i);
+    if (!m || !this.diff?.rows?.length) return;
+    if (m[1] && this.preview) this.preview = false; // the old side shows in the diff only
+    const rows = this.rows(), side = m[1] ? 0 : 1, line = +m[2], key = side ? "n" : "o";
+    let row = rows.findIndex((r) => r[key] === line);
     if (row < 0) { // past the end: the side's last line
-      row = d.rows.findLastIndex((r) => r[key] !== null && r[key] <= line);
+      row = rows.findLastIndex((r) => r[key] !== null && r[key] <= line);
       if (row < 0) return;
     }
     this.sel = { side, from: row, to: row };
@@ -313,9 +343,102 @@ export default class ReviewPane {
     this.jumpTo(row, cx);
   }
 
+  // Rows whose text contains the search, per side: [{ row, side }] in row order.
+  hits() {
+    const q = this.search.trim().toLowerCase(), d = this.diff;
+    if (!q || !d?.rows) return [];
+    const key = `${this.preview}:${q}`;
+    if (d.hits?.key === key) return d.hits.list;
+    const list = [];
+    this.rows().forEach((r, i) => {
+      for (const side of [0, 1]) {
+        const n = side ? r.n : r.o;
+        if (n && d.text[side][n - 1].toLowerCase().includes(q)) { list.push({ row: i, side }); break; }
+      }
+    });
+    d.hits = { key, list };
+    return list;
+  }
+
+  stepSearch(dir, cx) {
+    const hits = this.hits();
+    if (!hits.length) return;
+    // From the current hit while the view stays; else from the middle of the view.
+    let next;
+    if (this.hit >= 0 && this.hit < hits.length && this.nav?.row === hits[this.hit].row) next = (this.hit + dir + hits.length) % hits.length;
+    else {
+      const from = this.navFrom();
+      next = dir > 0 ? hits.findIndex((h) => h.row > from) : hits.findLastIndex((h) => h.row < from);
+      if (next < 0) next = dir > 0 ? 0 : hits.length - 1;
+    }
+    this.hit = next;
+    const h = hits[next];
+    this.sel = { side: h.side, from: h.row, to: h.row };
+    this.fileNotes = false;
+    this.jumpTo(h.row, cx);
+  }
+
+  // Diff ↔ the whole new file; the view stays on the same new-side line.
+  togglePreview(cx) {
+    const rows = this.rows(), at = rows[this.navFrom()];
+    let line = at?.n;
+    if (!line) { const i = this.navFrom(); line = rows.slice(i).find((r) => r.n)?.n ?? rows.slice(0, i).findLast((r) => r.n)?.n; }
+    this.preview = !this.preview;
+    this.sel = null; this.nav = null; this.hit = -1; this.fileNotes = false;
+    this.closeEditor();
+    const row = line ? this.rowIndex()[1].get(line) : undefined;
+    if (row !== undefined) this.jumpTo(row, cx); else this.scroll.scroll_to_item(0);
+    cx.notify();
+  }
+
+  // Opens a note's file and selects its lines (file notes: their panel).
+  goToNote(note, cx) {
+    this.notesOpen = false;
+    if (!this.files?.some((f) => f.path === note.path)) return;
+    this.pending = note;
+    if (this.selected !== note.path) this.select(note.path, cx);
+    else this.showPending(cx);
+    cx.notify();
+  }
+
+  showPending(cx) {
+    const note = this.pending, d = this.diff;
+    if (!note || !d || d.path !== note.path) return;
+    this.pending = null;
+    if (d.binary) return;
+    this.closeEditor();
+    if (note.from === null) { this.sel = null; this.fileNotes = true; cx.notify(); return; }
+    if (note.side === 0) this.preview = false;
+    const p = this.placed()[note.side].find((x) => x.note.raw === note.raw);
+    const rowOf = this.rowIndex()[note.side], from = p && rowOf.get(p.from);
+    if (from === undefined) return;
+    this.sel = { side: note.side, from, to: rowOf.get(p.to) ?? from };
+    this.fileNotes = false;
+    this.jumpTo(from, cx);
+  }
+
+  // `Note .review/<file> › <heading> ("<start>…")`: which note, for the chat.
+  sendNote(note, cx) {
+    const term = this.terminal();
+    if (!term) return;
+    const heading = note.raw.match(/^## (.+)$/m)?.[1].trim() ?? note.path;
+    const words = note.note.replace(/\s+/g, " ").trim(), start = words.length > 60 ? `${words.slice(0, 60)}…` : words;
+    const text = `Note ${this.chatPath(`.review/${reviewFile(this.review)}`, term)} › ${heading}${start ? ` ("${start}")` : ""} `;
+    cx.spawn(async (cx) => { await pasteInto(term.terminal, text, cx); });
+  }
+
+  // Discarded notes aren't posted; restoring one goes back to where it was.
+  changeStatus(note, status, cx) {
+    cx.spawn(async (cx) => {
+      try { await setStatus(this.review, note, status); await this.loadNotes(); this.notesError = ""; }
+      catch (e) { this.notesError = String(e.message ?? e); }
+      if (!this.closed) cx.notify();
+    });
+  }
+
   // The selection's line numbers on its side (filler rows have none).
   selectedLines() {
-    const { side, from, to } = this.sel, rows = this.diff.rows;
+    const { side, from, to } = this.sel, rows = this.rows();
     const out = [];
     for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
       const n = side === 0 ? rows[i].o : rows[i].n;
@@ -518,13 +641,39 @@ export default class ReviewPane {
     if (!number) return box.child(num).child(div().flex_1().h_full().bg(t.raised + "60"));
     return box.when(tint, (el) => el.bg(tint)).child(num)
       .child(div().flex_1().min_w(0).h_full().overflow_hidden()
-        .child(h_flex().h_full().ml(-this.x[which]).children(spans.map((s) => {
+        .child(h_flex().h_full().ml(-this.x[which]).children(this.found(spans, t).map((s) => {
           let el = div().flex_none().whitespace_nowrap().child(s.text);
+          if (s.found) el = el.bg(t.ansi3 + "55").rounded(2);
           if (s.fg !== null) el = el.text_color(typeof s.fg === "number" ? t[`ansi${s.fg}`] : s.fg);
           if (s.bold) el = el.font_bold();
           if (s.italic) el = el.italic();
           return el;
         }))));
+  }
+
+  // Spans with the search's matches cut out as { found: true }; a match may
+  // run across several colours.
+  found(spans) {
+    const q = this.search.trim().toLowerCase();
+    if (!q) return spans;
+    const low = spans.map((s) => s.text).join("").toLowerCase(), ranges = [];
+    for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, i + q.length)) ranges.push([i, i + q.length]);
+    if (!ranges.length) return spans;
+    // Cut every span at the range edges inside it.
+    const out = [];
+    let pos = 0;
+    for (const s of spans) {
+      const end = pos + s.text.length, cuts = [pos, end];
+      for (const [a, b] of ranges) for (const c of [a, b]) if (c > pos && c < end) cuts.push(c);
+      cuts.sort((x, y) => x - y);
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        const a = cuts[k], b = cuts[k + 1];
+        if (a === b) continue;
+        out.push({ ...s, text: s.text.slice(a - pos, b - pos), found: ranges.some(([x, y]) => a >= x && b <= y) });
+      }
+      pos = end;
+    }
+    return out;
   }
 
   // Notes on the selection (or the file's own notes) and what to do with them.
@@ -559,7 +708,11 @@ export default class ReviewPane {
         .child(div().text_size(10).font_semibold().text_color(t[STATUS[note.status] ?? "dim"]).child(note.status))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim)
           .child(note.from === null ? `${note.path} · whole file` : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`))
+        .child(quiet(`note-chat-${k}`, "→ chat", (cx) => this.sendNote(note, cx)))
         .child(quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)))
+        .child(note.status === "discarded"
+          ? quiet(`note-restore-${k}`, "Restore", (cx) => this.changeStatus(note, note.comment ? "drafted" : "note", cx))
+          : quiet(`note-discard-${k}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)))
         .child(quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx))))
       .child(div().text_color(t.foreground).child(note.note || "—"))
       .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
@@ -591,6 +744,8 @@ export default class ReviewPane {
 
   diffView(t, size) {
     const width = size.diff;
+    // Preview: the new side takes the whole width.
+    if (this.preview) size = { ...size, old: 0, new: Math.max(0, size.diff - HANDLE) };
     const d = this.diff, font = settings().font_size ?? 13, cw = charWidth(font);
     const message = (text, color = t.dim) => v_flex().w(width).flex_none().h_full().items_center().justify_center().text_color(color).child(text);
     if (!this.selected) return message(this.files?.length ? "Select a file." : "");
@@ -598,11 +753,12 @@ export default class ReviewPane {
     if (!d || d.path !== this.selected) return message("Loading…");
     if (d.binary) return message("Binary file · no text diff");
     if (!d.rows.length) return message("No text changes (mode or empty file).");
+    const rows = this.rows();
     const digits = String(Math.max(d.old.length, d.new.length)).length, gutter = Math.ceil(digits * cw) + 26;
     const sides = [size.old, size.new], columns = sides.map((w) => Math.max(0, w - gutter));
     const maxX = d.longest.map((chars, i) => Math.max(0, Math.ceil(chars * cw) + 16 - columns[i]));
     this.x = this.x.map((x, i) => Math.min(x, maxX[i])); // a wider side needs less scrolling
-    const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${d.path}`;
+    const red = t.ansi1 + "26", green = t.ansi2 + "26", id = `diff:${this.preview ? "file" : "diff"}:${d.path}`;
     const sel = this.sel, lo = sel ? Math.min(sel.from, sel.to) : -1, hi = sel ? Math.max(sel.from, sel.to) : -1;
     const picked = (i, side) => sel?.side === side && i >= lo && i <= hi;
     // The least advanced status shows: that's where work is left.
@@ -624,7 +780,7 @@ export default class ReviewPane {
       return div().absolute().bottom(2).left((which ? size.old + HANDLE : 0) + gutter).h(4).w(view)
         .ml((column - view) * this.x[which] / maxX[which]).rounded(2).bg(t.muted + "80");
     };
-    const list = div().id("review-diff").absolute().top(TOOLBAR).bottom(0).left(0).w(width).bg(t.background)
+    const list = div().id("review-diff").absolute().inset_0().bg(t.background)
       .font_family(settings().font_family ?? "JetBrains Mono").text_size(font)
       // Press selects a line on the side under the pointer; drag extends it,
       // shift-press extends the current selection.
@@ -632,7 +788,7 @@ export default class ReviewPane {
         if (this.editor) return; // the note being written keeps its lines
         this.fileNotes = false;
         const zoom = settings().zoom ?? 1, x = (e.local_position?.x ?? 0) / zoom, y = (e.local_position?.y ?? 0) / zoom;
-        const side = x < size.old + HANDLE / 2 ? 0 : 1, row = this.rowAt(y);
+        const side = !this.preview && x < size.old + HANDLE / 2 ? 0 : 1, row = this.rowAt(y);
         if (e.modifiers?.shift && this.sel?.side === side) this.sel.to = row;
         else this.sel = { side, from: row, to: row };
         this.selecting = true;
@@ -647,20 +803,41 @@ export default class ReviewPane {
         const x = Math.min(maxX[which], Math.max(0, this.x[which] - dx));
         if (x !== this.x[which]) { this.x[which] = x; cx.notify(); }
       })
-      .child(v_virtual_list(id, d.rows.length, rowHeight(font), (i) => String(i),
-        (range) => d.rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
+      // Drag-selecting follows the pointer over the rows.
+      .on_mouse_move((e, cx) => {
+        if (!this.selecting) return;
+        const row = this.rowAt((e.local_position?.y ?? 0) / (settings().zoom ?? 1));
+        if (row !== this.sel?.to) { this.sel.to = row; cx.notify(); }
+      })
+      .child(v_virtual_list(id, rows.length, rowHeight(font), (i) => String(i),
+        (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
       .children([hbar(0), hbar(1)].filter(Boolean))
       .when((Boolean(sel) && !this.selecting) || Boolean(this.editor) || this.fileNotes, (el) => el.child(this.notePanel(t, size)))
       // The old|new divider lies over the rows, so it works wherever you grab it.
-      .child(div().absolute().top(0).bottom(0).left(size.old)
-        .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; })));
-    return div().relative().w(width).flex_none().h_full().bg(t.background)
+      .when(!this.preview, (el) => el.child(div().absolute().top(0).bottom(0).left(size.old)
+        .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; }))));
+    return v_flex().w(width).flex_none().h_full().bg(t.background)
       .child(this.toolbar(t, d))
-      .child(list);
+      .child(div().relative().flex_1().min_h(0).child(list));
   }
 
-  // Above the diff: the file, its notes, and jumps within it.
+  // A bar that keeps to one line and clips; its ⋯ wraps it onto several
+  // lines instead, so every button can be reached in a narrow pane.
+  bar(key, t, items) {
+    const open = this.wide[key];
+    return h_flex().id(`bar-${key}`).w_full().flex_none().min_h(TOOLBAR).items_start()
+      .child(h_flex().flex_1().min_w(0).px(10).gap(4).items_center()
+        .when(open, (el) => el.flex_wrap().py(4))
+        .when(!open, (el) => el.h(TOOLBAR).overflow_hidden())
+        .children(items))
+      .child(div().id(`bar-${key}-more`).flex_none().h(TOOLBAR).px(8).flex().items_center().cursor_pointer()
+        .text_color(open ? t.foreground : t.dim).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.wide[key] = !open; cx.notify(); })
+        .child(open ? "⌃" : "⋯"));
+  }
+
+  // Above the diff: the file, its notes, jumps, search and the view.
   toolbar(t, d) {
     const fileNotes = this.notes.filter((n) => n.path === d.path && n.from === null);
     const least = fileNotes.reduce((a, n) => a === null || rank(n.status) < rank(a) ? n.status : a, null);
@@ -669,24 +846,79 @@ export default class ReviewPane {
       .when(on, (el) => el.bg(t.selected))
       .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(cx); cx.notify(); }))
       .child(text);
-    const blocks = this.blocks().length, notes = this.noteRows().length;
-    return h_flex().absolute().top(0).left(0).right(0).h(TOOLBAR).px(10).gap(4).items_center()
-      .border_b(1).border_color(t.border).font_family(settings().ui_font ?? "Geist").text_size(12)
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(d.path))
-      .child(tool("t-file-notes", fileNotes.length ? `File notes ${fileNotes.length}` : "File note", () => {
-        this.closeEditor(); this.fileNotes = !this.fileNotes; if (this.fileNotes) this.sel = null;
-      }, true, this.fileNotes).when(Boolean(least), (el) => el.text_color(t[STATUS[least] ?? "dim"])))
-      .child(tool("t-send-file", "→ chat", (cx) => this.sendFile(cx), Boolean(this.terminal())))
-      .child(div().w(1).h(14).mx(4).bg(t.border))
-      .child(div().text_color(t.dim).child(`Changes ${blocks}`))
-      .child(tool("t-change-prev", "↑", (cx) => this.step("change", -1, cx), blocks > 0))
-      .child(tool("t-change-next", "↓", (cx) => this.step("change", 1, cx), blocks > 0))
-      .child(div().w(1).h(14).mx(4).bg(t.border))
-      .child(div().text_color(t.dim).child(`Notes ${notes}`))
-      .child(tool("t-note-prev", "↑", (cx) => this.step("note", -1, cx), notes > 0))
-      .child(tool("t-note-next", "↓", (cx) => this.step("note", 1, cx), notes > 0))
-      .child(div().w(1).h(14).mx(4).bg(t.border))
-      .child(Input.new(this.lineInput).w(64).h(22).px(6).rounded(5).border(1).border_color(t.input).bg(t.surface).text_size(12).text_color(t.foreground));
+    const sep = () => div().w(1).h(14).mx(4).flex_none().bg(t.border);
+    const field = (state, w) => Input.new(state).w(w).flex_none().h(22).px(6).rounded(5).border(1).border_color(t.input).bg(t.surface).text_size(12).text_color(t.foreground);
+    const blocks = this.blocks().length, notes = this.noteRows().length, hits = this.hits().length;
+    const found = !this.search.trim() ? "" : !hits ? "0" : this.hit >= 0 ? `${this.hit + 1}/${hits}` : String(hits);
+    return v_flex().w_full().flex_none().border_b(1).border_color(t.border).font_family(settings().ui_font ?? "Geist").text_size(12)
+      .child(this.bar("toolbar", t, [
+        div().flex_1().min_w(80).truncate().text_color(t.foreground).child(d.path),
+        h_flex().flex_none().rounded(5).bg(t.surface)
+          .child(tool("t-diff", "Diff", (cx) => { if (this.preview) this.togglePreview(cx); }, true, !this.preview))
+          .child(tool("t-file", "File", (cx) => { if (!this.preview) this.togglePreview(cx); }, true, this.preview)),
+        tool("t-file-notes", fileNotes.length ? `File notes ${fileNotes.length}` : "File note", () => {
+          this.closeEditor(); this.fileNotes = !this.fileNotes; if (this.fileNotes) this.sel = null;
+        }, true, this.fileNotes).when(Boolean(least), (el) => el.text_color(t[STATUS[least] ?? "dim"])),
+        tool("t-send-file", "→ chat", (cx) => this.sendFile(cx), Boolean(this.terminal())),
+        sep(),
+        div().flex_none().text_color(t.dim).child(`Changes ${blocks}`),
+        tool("t-change-prev", "↑", (cx) => this.step("change", -1, cx), blocks > 0),
+        tool("t-change-next", "↓", (cx) => this.step("change", 1, cx), blocks > 0),
+        sep(),
+        div().flex_none().text_color(t.dim).child(`Notes ${notes}`),
+        tool("t-note-prev", "↑", (cx) => this.step("note", -1, cx), notes > 0),
+        tool("t-note-next", "↓", (cx) => this.step("note", 1, cx), notes > 0),
+        sep(),
+        field(this.searchInput, 120),
+        div().flex_none().min_w(24).text_color(hits || !found ? t.dim : t.blocked).child(found),
+        tool("t-search-prev", "↑", (cx) => this.stepSearch(-1, cx), hits > 0),
+        tool("t-search-next", "↓", (cx) => this.stepSearch(1, cx), hits > 0),
+        sep(),
+        field(this.lineInput, 64),
+      ]));
+  }
+
+  // `Notes ● 3 | ● 2 | ● 1` by status; a click lists them all.
+  notesButton(t) {
+    const count = (status) => this.notes.filter((n) => n.status === status).length;
+    const shown = ORDER.filter((status) => status !== "discarded" || count(status) > 0);
+    const parts = [];
+    shown.forEach((status, i) => {
+      if (i) parts.push(div().text_color(t.dim).child("|"));
+      parts.push(div().text_color(t[STATUS[status]]).child(`● ${count(status)}`));
+    });
+    return h_flex().id("notes-button").flex_none().gap(4).px(6).py(2).rounded(5).items_center().cursor_pointer()
+      .when(this.notesOpen, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        // The press that closed the list (outside it) shouldn't reopen it.
+        if (!this.notesOpen && Date.now() - (this.notesClosedAt ?? 0) < 300) return;
+        this.notesOpen = !this.notesOpen; cx.notify();
+      })
+      .child(div().text_color(t.muted).child("Notes"))
+      .children(parts);
+  }
+
+  // Every note of the review, in file-list order; a click opens it.
+  notesPopup(t) {
+    const order = new Map((this.files ?? []).map((f, i) => [f.path, i]));
+    const pos = (n) => order.get(n.path) ?? Infinity;
+    const notes = [...this.notes].sort((a, b) => pos(a) - pos(b) || a.path.localeCompare(b.path) || (a.from ?? 0) - (b.from ?? 0));
+    return v_flex().id("notes-popup").absolute().top(this.headerHeight).left(10).w(Math.max(260, Math.min(640, this.width - 20)))
+      .max_h(Math.max(120, this.height * 0.6)).overflow_y_scroll().py(4).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
+      .text_size(12)
+      .on_mouse_down_out((_e, cx) => { this.notesOpen = false; this.notesClosedAt = Date.now(); cx.notify(); })
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+      .when(!notes.length, (el) => el.child(div().px(10).py(6).text_color(t.dim).child("No notes yet.")))
+      .children(notes.map((n, k) => {
+        const here = order.has(n.path);
+        const where = n.from === null ? `${n.path} · file` : `${n.path}:${n.from}${n.to > n.from ? `-${n.to}` : ""}${n.side === 0 ? " (old)" : ""}`;
+        return h_flex().id(`notes-${k}`).flex_none().px(10).py(4).gap(8).items_center()
+          .when(here, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.goToNote(n, cx)))
+          .child(div().flex_none().text_size(10).text_color(t[STATUS[n.status] ?? "dim"]).child("●"))
+          .child(div().flex_none().max_w(320).truncate().text_color(here ? t.foreground : t.dim).child(where))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(n.note.replace(/\s+/g, " ")));
+      }));
   }
 
   render(cx) {
@@ -695,39 +927,42 @@ export default class ReviewPane {
     if (this.diff && (settings().dark !== false) !== this.diffDark) this.loadDiff(cx);
     const size = this.layout();
     const files = this.files ?? [], add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
-    return v_flex().id("review-root").size_full().bg(t.background).text_color(t.foreground).text_size(13)
+    return v_flex().id("review-root").relative().size_full().bg(t.background).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
         const zoom = settings().zoom ?? 1;
         this.height = size.height / zoom; this.width = size.width / zoom;
         this.sizeOnce(cx);
         cx.notify();
       })
-      .child(h_flex().h(30).flex_none().px(10).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-        .child(div().font_semibold().child(title))
-        .child(div().text_color(t.dim).child(`${files.length} files`))
-        .when(add > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${add}`)))
-        .when(del > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${del}`)))
-        .when(Boolean(this.fields.request), (el) => el.child(div().text_color(t.muted).truncate().child(this.fields.request)))
-        .when(this.notes.length > 0, (el) => el.child(div().text_color(t.accent).child(`${this.notes.length} note${this.notes.length === 1 ? "" : "s"}`)))
-        .when(Boolean(this.notesError), (el) => el.child(div().text_color(t.blocked).truncate().child(this.notesError)))
-        .when(Boolean(this.diff?.plain), (el) => el.child(div().text_color(t.blocked)
-          .child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo")))
-        .child(div().flex_1())
-        .when(this.reviewText !== null && Boolean(term), (el) => el.child(div().id("review-file").flex_none().px(8).py(2).rounded(5).cursor_pointer()
-          .text_color(t.muted).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.sendReviewFile(cx))
-          .child(`Review file: ${reviewFile(this.review)} → chat`)))
-        .child(div().id("new-version").flex_none().px(8).py(2).rounded(5).cursor_pointer()
-          .text_color(t.muted).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.newVersion(cx))
-          .child(this.switching ? "Starting…" : "New version"))
-        .child(div().text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`)))
+      .child(div().id("review-header").w_full().flex_none().border_b(1).border_color(t.border).text_size(12)
+        .on_size_change((size, cx) => {
+          const h = size.height / (settings().zoom ?? 1);
+          if (Math.abs(h - this.headerHeight) > 0.5) { this.headerHeight = h; cx.notify(); }
+        })
+        .child(this.bar("header", t, [
+          div().flex_none().font_semibold().child(title),
+          div().flex_none().text_color(t.dim).child(`${files.length} files`),
+          add > 0 && div().flex_none().text_color(t.ansi2).child(`+${add}`),
+          del > 0 && div().flex_none().text_color(t.ansi1).child(`−${del}`),
+          this.fields.request && div().flex_none().max_w(240).text_color(t.muted).truncate().child(this.fields.request),
+          this.notesButton(t),
+          this.notesError && div().flex_none().max_w(400).text_color(t.blocked).truncate().child(this.notesError),
+          this.diff?.plain && div().flex_none().text_color(t.blocked).child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo"),
+          div().flex_1(),
+          this.reviewText !== null && term && div().id("review-file").flex_none().px(8).py(2).rounded(5).cursor_pointer()
+            .text_color(t.muted).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => this.sendReviewFile(cx))
+            .child(`Review file: ${reviewFile(this.review)} → chat`),
+          div().id("new-version").flex_none().px(8).py(2).rounded(5).cursor_pointer()
+            .text_color(t.muted).hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => this.newVersion(cx))
+            .child(this.switching ? "Starting…" : "New version"),
+          div().flex_none().max_w(360).text_color(t.dim).truncate().child(`${r.repo}${r.machine ? ` · ${r.machine}` : ""} · chat: ${term ? term.terminal : "none"}`),
+        ].filter(Boolean))))
       .child(h_flex().id("review-body").flex_1().min_h(0).overflow_hidden()
         .on_window_mouse_move((e, cx) => {
           if (this.selecting) {
-            if (e.pressed_button !== "left") { this.selecting = false; cx.notify(); return; }
-            const row = this.rowAt(e.local_position.y / (settings().zoom ?? 1) - TOOLBAR);
-            if (row !== this.sel.to) { this.sel.to = row; cx.notify(); }
+            if (e.pressed_button !== "left") { this.selecting = false; cx.notify(); }
             return;
           }
           if (!this.drag) return;
@@ -741,6 +976,7 @@ export default class ReviewPane {
         })
         .child(this.fileList(t, size.list))
         .child(this.divider("divider-list", "list", t, () => { this.listWidth = null; }))
-        .child(this.diffView(t, size)));
+        .child(this.diffView(t, size)))
+      .when(this.notesOpen, (el) => el.child(this.notesPopup(t)));
   }
 }

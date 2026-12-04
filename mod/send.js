@@ -19,9 +19,11 @@ export function reference(path, side, from, to, code) {
 // hc send always presses Enter and Herdr has no "type text" command, so this
 // goes through Herdr's own paste: clipboard → focus the terminal → paste.
 // The clipboard's text is put back afterwards (anything else on it is lost).
+// pbcopy/pbpaste read and write UTF-8 only with a UTF-8 locale; without one
+// "›" arrives as "‚Ä∫".
 export async function pasteInto(terminal, text, cx) {
-  const before = await exec("pbpaste", []).catch(() => null);
-  const copy = (value) => exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", value]);
+  const before = await exec("sh", ["-c", "LC_ALL=en_US.UTF-8 pbpaste"]).catch(() => null);
+  const copy = (value) => exec("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "sh", value]);
   await copy(text);
   run("pane.focus", { terminal });
   run("terminal.paste");
