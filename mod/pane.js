@@ -271,11 +271,14 @@ export default class ReviewPane {
     return rowOf;
   }
 
-  // Rows are drawn at whole device pixels: at zoom 1.2 a 26 px row is 31 device
-  // px, i.e. 25.83 px. The list's own height tells the real row height.
+  // A row's height in px. Rows are drawn at whole device pixels: at zoom 1.2 a
+  // 26 px row is 31 device px, i.e. 25.83 px. A scrolling list's height tells
+  // it exactly; a list shorter than its view reports the view's height, so
+  // then it's computed.
   rowPx() {
     const n = this.diff?.rows ? this.rows().length : 0, content = this.scroll.content_size().height;
-    return n && content > 0 ? content / n : rowHeight(settings().font_size ?? 13);
+    const zoom = settings().zoom ?? 1, drawn = Math.round(rowHeight(settings().font_size ?? 13) * zoom) / zoom;
+    return n && content > this.scroll.viewport_size().height + 1 ? content / n : drawn;
   }
 
   // The diff row under a y position (px from the top of the diff area).
