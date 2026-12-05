@@ -539,7 +539,8 @@ export default class ReviewPane {
     this.closeEditor();
     const state = TextareaState.new({ value: target.note?.note ?? "", placeholder: "Note for the agent…" });
     state.set_auto_grow(3, 10);
-    state.on("submit", (_e, cx) => this.saveNote(cx));
+    // The textarea reports Enter as a submit too (after breaking the line): only ⌘↩ saves.
+    state.on("submit", (e, cx) => { if (e.secondary) this.saveNote(cx); });
     this.editor = { ...target, state, error: "", saving: false };
     state.focus();
     cx.timer.after(100, () => state.focus());
