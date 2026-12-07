@@ -201,6 +201,11 @@ terminal), whatever runs there.
 - Selecting a noted line shows its notes (status, Note, Comment if drafted)
   above the selection bar, with *→ chat*, *Edit*, *Discard* (or *Restore*:
   back to `drafted` with a Comment, else `note`) and *Delete*.
+- **Review notes** are on the change as a whole (the MR/PR): heading
+  `## (review)`, no side and no code block; the agent posts their Comment as a
+  general MR/PR comment. The notes list in the header shows them first, under
+  *Whole review*, as cards (→ chat, Edit, Discard, Delete) with *Add review
+  note*, whose editor opens right there. Hints may target `(review)` too.
 - **Hints** are the agent's: places it wants the reviewer to look at closely
   (`- kind: hint`, text under `**Hint:**`), e.g. written while preparing the
   review. They show in purple: gutter marker, a count of open hints in the

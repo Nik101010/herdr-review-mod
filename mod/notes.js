@@ -60,6 +60,9 @@ export function checkName(name) {
   return { file };
 }
 
+// The heading of a note on the change as a whole (the MR/PR), not a file.
+export const REVIEW_NOTE = "(review)";
+
 // Under the review file's title: where an agent finds the instructions.
 const POINTER = [
   "> If you do not remember how to process this file, read",

@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, REVIEW_NOTE } from "./notes.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -29,6 +29,8 @@ const ORDER = Object.keys(STATUS);
 const rank = (status) => { const i = ORDER.indexOf(status); return i < 0 ? -1 : i; };
 // The agent's hints: purple while open, faded once done, grey when dismissed.
 const isHint = (n) => n.kind === "hint";
+// Notes on the change as a whole (the MR/PR), under the heading `## (review)`.
+const isReview = (n) => n.path === REVIEW_NOTE;
 const colorOf = (n, t) => !isHint(n) ? t[STATUS[n.status] ?? "dim"]
   : n.status === "open" ? t.ansi5 : n.status === "done" ? t.ansi5 + "70" : t.dim;
 // File list dots: notes by status, then open hints.
@@ -626,7 +628,7 @@ export default class ReviewPane {
     const rows = (this.files ? treeRows(files, words.length ? new Set() : this.collapsed) : [])
       .map((row) => row.type === "file" ? { ...row, notes: counts.get(row.file.path) ?? null } : row);
     const listed = new Set((this.files ?? []).map((f) => f.path));
-    const outside = [...counts].filter(([path]) => !listed.has(path) && words.every((w) => path.toLowerCase().includes(w)));
+    const outside = [...counts].filter(([path]) => path !== REVIEW_NOTE && !listed.has(path) && words.every((w) => path.toLowerCase().includes(w)));
     const note = this.files === null ? "Loading…" : this.error || (!this.files.length ? "No changes." : !files.length ? "No matches." : "");
     const dots = (c) => Object.entries(c).sort(([a], [b]) => dotRank(a) - dotRank(b))
       .map(([status, n]) => div().flex_none().text_size(10).text_color(dotColor(status, t)).child(`● ${n}`));
@@ -698,7 +700,7 @@ export default class ReviewPane {
     if (hint.status !== "open") return [quiet(`hint-reopen-${k}`, "Reopen", (cx) => this.changeStatus(hint, "open", cx))];
     return [
       quiet(`hint-agree-${k}`, "Agree", (cx) => this.openEditor({
-        path: hint.path, side: hint.side, from: hint.from, to: hint.to, code: hint.code.join("\n"), value: hint.hint, hint,
+        path: hint.path, side: hint.side, from: hint.from, to: hint.to, code: hint.code.join("\n"), value: hint.hint, hint, review: isReview(hint),
       }, cx)),
       quiet(`hint-done-${k}`, "Done", (cx) => this.changeStatus(hint, "done", cx)),
       quiet(`hint-dismiss-${k}`, "Dismiss", (cx) => this.changeStatus(hint, "dismissed", cx)),
@@ -706,13 +708,8 @@ export default class ReviewPane {
   }
 
   // Notes on the selection (or the file's own notes) and what to do with them.
-  notePanel(t, size) {
-    const ed = this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
-    const lines = this.sel && !forFile ? this.selectedLines() : [];
-    // File notes sit over the wider side.
-    const side = forFile ? (size.new >= size.old ? 1 : 0) : ed?.side ?? this.sel.side;
-    const label = !lines.length ? "No lines on this side"
-      : `${this.diff.path}:${lines[0]}${lines.length > 1 ? `-${lines.at(-1)}` : ""}${side === 0 ? " (old)" : ""}`;
+  // Controls of the note cards: a solid button, a quiet one, a card.
+  controls(t) {
     const button = (id, text, action, enabled = true) => div().id(id).px(8).py(2).rounded(5).text_size(12)
       .when(enabled, (el) => el.cursor_pointer().bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.85)))
       .when(!enabled, (el) => el.bg(t.raised).text_color(t.dim))
@@ -721,8 +718,58 @@ export default class ReviewPane {
     const quiet = (id, text, action) => div().id(id).px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); })
       .child(text);
-    const sideWidth = side ? size.new : size.old;
     const card = () => v_flex().gap(6).px(10).py(8).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md();
+    return { button, quiet, card };
+  }
+
+  // One note or hint with what can be done with it; `id` keeps cards apart.
+  noteCard(note, id, t) {
+    const { quiet, card } = this.controls(t);
+    const where = isReview(note) ? "whole review" : note.from === null ? `${note.path} · whole file`
+      : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`;
+    return card().id(`note-${id}`)
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(10).font_semibold().text_color(colorOf(note, t)).child(isHint(note) ? `hint · ${note.status}` : note.status))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(where))
+        .child(quiet(`note-chat-${id}`, "→ chat", (cx) => this.sendNote(note, cx)))
+        .children(isHint(note) ? this.hintActions(note, id, quiet) : [
+          quiet(`note-edit-${id}`, "Edit", (cx) => this.openEditor({ note, side: note.side, review: isReview(note) }, cx)),
+          note.status === "discarded"
+            ? quiet(`note-restore-${id}`, "Restore", (cx) => this.changeStatus(note, note.comment ? "drafted" : "note", cx))
+            : quiet(`note-discard-${id}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)),
+          quiet(`note-del-${id}`, "Delete", (cx) => this.removeNote(note, cx)),
+        ]))
+      .child(div().text_color(t.foreground).child(textOf(note) || "—"))
+      .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
+      .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
+  }
+
+  // The open note editor under a title (⌘↩ saves, Esc cancels).
+  editorCard(title, t) {
+    const ed = this.editor, { button, quiet, card } = this.controls(t);
+    return card()
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { this.closeEditor(); cx.stop_propagation(); cx.notify(); }
+        else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.saveNote(cx); cx.stop_propagation(); }
+      })
+      .child(div().text_color(t.dim).truncate().child(title))
+      .child(Textarea.new(ed.state).w_full().px(8).py(6).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
+      .when(Boolean(ed.error), (el) => el.child(div().text_color(t.blocked).child(ed.error)))
+      .child(h_flex().gap(8).items_center().justify_end()
+        .child(div().text_color(t.dim).text_size(11).child("⌘↩ save · Esc cancel"))
+        .child(quiet("note-cancel", "Cancel", () => this.closeEditor()))
+        .child(button("note-save", ed.saving ? "Saving…" : "Save", (cx) => this.saveNote(cx), !ed.saving)));
+  }
+
+  notePanel(t, size) {
+    const ed = this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
+    const lines = this.sel && !forFile ? this.selectedLines() : [];
+    // File notes sit over the wider side.
+    const side = forFile ? (size.new >= size.old ? 1 : 0) : ed?.side ?? this.sel.side;
+    const label = !lines.length ? "No lines on this side"
+      : `${this.diff.path}:${lines[0]}${lines.length > 1 ? `-${lines.at(-1)}` : ""}${side === 0 ? " (old)" : ""}`;
+    const { button, quiet } = this.controls(t);
+    const sideWidth = side ? size.new : size.old;
     const bar = ed ? null : forFile ? h_flex().gap(8).items_center().px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
       .child(div().text_color(t.foreground).max_w(Math.max(120, sideWidth - 230)).truncate().child(`${this.diff.path} · whole file`))
       .child(button("file-note", "Add file note", (cx) => this.openEditor({ path: this.diff.path, side: null, from: null, to: null, code: "" }, cx)))
@@ -732,43 +779,15 @@ export default class ReviewPane {
       .child(button("sel-send", "Send to chat", (cx) => this.sendSelection(cx), lines.length > 0 && Boolean(this.terminal())))
       .child(button("sel-note", "Add note", (cx) => this.openEditor({ path: this.diff.path, side, from: lines[0], to: lines.at(-1), code: this.selectedCode(lines) }, cx), lines.length > 0))
       .child(quiet("sel-clear", "✕", () => { this.sel = null; }));
-    const noteCard = ({ note }, k) => card().id(`note-${k}`)
-      .child(h_flex().gap(8).items_center()
-        .child(div().text_size(10).font_semibold().text_color(colorOf(note, t)).child(isHint(note) ? `hint · ${note.status}` : note.status))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim)
-          .child(note.from === null ? `${note.path} · whole file` : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`))
-        .child(quiet(`note-chat-${k}`, "→ chat", (cx) => this.sendNote(note, cx)))
-        .children(isHint(note) ? this.hintActions(note, k, quiet) : [
-          quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)),
-          note.status === "discarded"
-            ? quiet(`note-restore-${k}`, "Restore", (cx) => this.changeStatus(note, note.comment ? "drafted" : "note", cx))
-            : quiet(`note-discard-${k}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)),
-          quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx)),
-        ]))
-      .child(div().text_color(t.foreground).child(textOf(note) || "—"))
-      .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
-      .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
-    const editor = ed && card()
-      .on_key_down((e, cx) => {
-        if (e.key === "escape") { this.closeEditor(); cx.stop_propagation(); cx.notify(); }
-        else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.saveNote(cx); cx.stop_propagation(); }
-      })
-      .child(div().text_color(t.dim).truncate()
-        .child(forFile ? `${ed.note ? "Edit" : "New"} file note · ${this.diff.path}`
-          : ed.note ? `Edit note · ${ed.note.path}:${ed.note.from}${ed.note.to > ed.note.from ? `-${ed.note.to}` : ""}` : `New note · ${label}`))
-      .child(Textarea.new(ed.state).w_full().px(8).py(6).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
-      .when(Boolean(ed.error), (el) => el.child(div().text_color(t.blocked).child(ed.error)))
-      .child(h_flex().gap(8).items_center().justify_end()
-        .child(div().text_color(t.dim).text_size(11).child("⌘↩ save · Esc cancel"))
-        .child(quiet("note-cancel", "Cancel", () => this.closeEditor()))
-        .child(button("note-save", ed.saving ? "Saving…" : "Save", (cx) => this.saveNote(cx), !ed.saving)));
+    const editor = ed && this.editorCard(forFile ? `${ed.note ? "Edit" : "New"} file note · ${this.diff.path}`
+      : ed.note ? `Edit note · ${ed.note.path}:${ed.note.from}${ed.note.to > ed.note.from ? `-${ed.note.to}` : ""}` : `New note · ${label}`, t);
     const notes = ed ? [] : forFile ? this.notes.filter((n) => n.path === this.diff.path && n.from === null).map((note) => ({ note })) : this.selectedNotes();
     return v_flex().id("sel-panel").absolute().bottom(12).left((side ? size.old + HANDLE : 0) + 12)
       .w(Math.max(200, Math.min(560, sideWidth - 24))).gap(6).items_start()
       .font_family(settings().ui_font ?? "Geist").text_size(12)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .children(notes.map((p, k) => noteCard(p, k).w_full()))
+      .children(notes.map((p, k) => this.noteCard(p.note, k, t).w_full()))
       .when(Boolean(editor), (el) => el.child(editor.w_full()))
       .when(Boolean(bar), (el) => el.child(bar));
   }
@@ -847,7 +866,7 @@ export default class ReviewPane {
         (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
       .children([hbar(0), hbar(1)].filter(Boolean))
-      .when((Boolean(sel) && !this.selecting) || Boolean(this.editor) || this.fileNotes, (el) => el.child(this.notePanel(t, size)))
+      .when((Boolean(sel) && !this.selecting) || (Boolean(this.editor) && !this.editor.review) || this.fileNotes, (el) => el.child(this.notePanel(t, size)))
       // The old|new divider lies over the rows, so it works wherever you grab it.
       .when(!this.preview, (el) => el.child(div().absolute().top(0).bottom(0).left(size.old)
         .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; }))));
@@ -943,13 +962,27 @@ export default class ReviewPane {
   notesPopup(t) {
     const order = new Map((this.files ?? []).map((f, i) => [f.path, i]));
     const pos = (n) => order.get(n.path) ?? Infinity;
-    const notes = [...this.notes].sort((a, b) => pos(a) - pos(b) || a.path.localeCompare(b.path) || (a.from ?? 0) - (b.from ?? 0));
+    const notes = this.notes.filter((n) => !isReview(n))
+      .sort((a, b) => pos(a) - pos(b) || a.path.localeCompare(b.path) || (a.from ?? 0) - (b.from ?? 0));
+    const reviewNotes = this.notes.filter(isReview), ed = this.editor?.review ? this.editor : null;
+    const { button } = this.controls(t);
     return v_flex().id("notes-popup").absolute().top(this.headerHeight).left(10).w(Math.max(260, Math.min(640, this.width - 20)))
       .max_h(Math.max(120, this.height * 0.6)).overflow_y_scroll().py(4).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
       .text_size(12)
-      .on_mouse_down_out((_e, cx) => { this.notesOpen = false; this.notesClosedAt = Date.now(); cx.notify(); })
+      .on_mouse_down_out((_e, cx) => {
+        this.notesOpen = false; this.notesClosedAt = Date.now();
+        if (this.editor?.review) this.closeEditor();
+        cx.notify();
+      })
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
-      .when(!notes.length, (el) => el.child(div().px(10).py(6).text_color(t.dim).child("No notes yet.")))
+      // The change as a whole: its notes as cards, written right here.
+      .child(v_flex().flex_none().px(10).pt(4).pb(8).gap(6).border_b(1).border_color(t.border)
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_1().text_size(11).text_color(t.dim).child("Whole review"))
+          .when(!ed, (el) => el.child(button("review-note-add", "Add review note", (cx) => this.openEditor({ path: REVIEW_NOTE, side: null, from: null, to: null, code: "", review: true }, cx)))))
+        .children(reviewNotes.map((n, k) => this.noteCard(n, `review-${k}`, t).w_full()))
+        .when(Boolean(ed), (el) => el.child(this.editorCard(ed?.note ? "Edit review note" : ed?.hint ? "New review note (from the hint)" : "New review note", t).w_full())))
+      .when(!notes.length, (el) => el.child(div().px(10).py(6).text_color(t.dim).child("No notes on files yet.")))
       .children(notes.map((n, k) => {
         const here = order.has(n.path);
         const where = n.from === null ? `${n.path} · file` : `${n.path}:${n.from}${n.to > n.from ? `-${n.to}` : ""}${n.side === 0 ? " (old)" : ""}`;

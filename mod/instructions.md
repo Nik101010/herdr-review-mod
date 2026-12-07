@@ -82,6 +82,10 @@ Each note is one `##` section, preceded by a `---` line:
   by its code excerpt.
 - A note on a whole file has only `<path>` as heading, and neither `side` nor
   a code block.
+- A note on the change as a whole (the MR/PR, not one file) has the heading
+  `(review)`, likewise without `side` and code block. Its Comment is posted as
+  a general comment on the MR/PR. Hints can use `(review)` too (e.g. where to
+  start reading).
 - `side`: `new` | `old` (`old` = the base version).
 - `status`: see below.
 - Code block: the referenced lines, verbatim (tabs expanded to spaces). The
