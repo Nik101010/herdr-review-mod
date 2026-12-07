@@ -1,7 +1,7 @@
 // The review pane: file list and side-by-side diff, above the chat terminal.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { run, theme, settings, panes, watchFolder, window, nextCommand, readTextFile, appHome } from "herdr";
+import { run, theme, settings, panes, watchFolder, window, nextCommand, readTextFile, appHome, shared, setShared } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
@@ -37,6 +37,16 @@ const colorOf = (n, t) => !isHint(n) ? t[STATUS[n.status] ?? "dim"]
 const dotRank = (key) => key === "hint" ? ORDER.length : rank(key);
 const dotColor = (key, t) => key === "hint" ? t.ansi5 : t[STATUS[key] ?? "dim"];
 const textOf = (n) => (isHint(n) ? n.hint : n.note) ?? "";
+// What the status filter hides or shows: a note's status, or hint:<status>.
+const filterKey = (n) => isHint(n) ? `hint:${n.status}` : n.status;
+// New panes hide these unless the reviewer saved another default.
+const DEFAULT_HIDDEN = ["posted", "discarded", "hint:done", "hint:dismissed"];
+const defaultHidden = () => { const v = shared("review.hidden"); return Array.isArray(v) ? v : DEFAULT_HIDDEN; };
+const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+const FILTERS = [
+  ["Notes", ORDER.map((status) => [status, status, (t) => t[STATUS[status]]])],
+  ["Hints", ["open", "done", "dismissed"].map((status) => [`hint:${status}`, status, (t) => colorOf({ kind: "hint", status }, t)])],
+];
 
 // A key that types a character: "n", "shift-n" (N), "/".
 const typable = (key) => /^(shift-)?[^-]$/.test(key) || key === "-";
@@ -46,12 +56,15 @@ const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T",
 
 export default class ReviewPane {
   constructor(p, cx) {
+    // Herdr shares localStorage between copies of the mod, so each review
+    // keeps its values under its own prefix: the time it was opened.
+    this.opened = p.opened ?? 0;
     // review.file can change in the pane (New version); the change outlives reloads.
     this.review = { ...p.review };
     try {
-      this.review.file = localStorage.getItem("file") ?? this.review.file;
+      this.review.file = localStorage.getItem(this.key("file")) ?? this.review.file;
       // The dialog's request goes into the header once; later the agent may fix it.
-      if (localStorage.getItem("request") === "set") delete this.review.request;
+      if (localStorage.getItem(this.key("request")) === "set") delete this.review.request;
     } catch {}
     this.tab = p.tab;
     this.shell = p.terminal; // the terminal the review tab started with
@@ -90,6 +103,10 @@ export default class ReviewPane {
     this.searchInput.on("change", (_e, cx) => { this.search = this.searchInput.value(); this.hit = -1; cx.notify(); });
     this.searchInput.on("submit", (_e, cx) => this.stepSearch(1, cx));
     this.notesOpen = false; // the list of all notes, under the header
+    this.filterOpen = false; // the status filter, under the header
+    // filterKey()s whose notes the list and the diff leave out: this pane's choice, else the default.
+    this.hidden = new Set(defaultHidden());
+    try { const own = localStorage.getItem(this.key("hidden")); if (own) this.hidden = new Set(JSON.parse(own)); } catch {}
     this.pending = null; // a note to show once its file's diff is loaded
     this.wide = { header: false, toolbar: false }; // bars wrapped onto several lines
     this.headerHeight = 30;
@@ -164,6 +181,7 @@ export default class ReviewPane {
   dismiss() {
     if (this.editor) this.closeEditor();
     else if (this.notesOpen) this.notesOpen = false;
+    else if (this.filterOpen) this.filterOpen = false;
     else if (this.typing) this.typing = null;
     else if (this.fileNotes) this.fileNotes = false;
     else this.sel = null;
@@ -177,6 +195,10 @@ export default class ReviewPane {
     const paths = treeRows(files, new Set()).filter((row) => row.type === "file").map((row) => row.path);
     const next = paths[paths.indexOf(this.selected) + dir];
     if (next) this.select(next, cx);
+  }
+
+  key(name) {
+    return `${this.opened}:${name}`;
   }
 
   close() {
@@ -218,7 +240,7 @@ export default class ReviewPane {
     cx.spawn(async (cx) => {
       try {
         await prepareReview(this.review);
-        try { localStorage.setItem("request", "set"); } catch {}
+        try { localStorage.setItem(this.key("request"), "set"); } catch {}
         delete this.review.request;
         await this.loadNotes();
       }
@@ -302,7 +324,7 @@ export default class ReviewPane {
   // CHAT_SHARE: this pane is half the tab, so it grows by (1 - 2·share)·height.
   sizeOnce(cx) {
     let done = false;
-    try { done = localStorage.getItem("sized") === "1"; } catch {}
+    try { done = localStorage.getItem(this.key("sized")) === "1"; } catch {}
     if (done || this.sizing) return;
     this.sizing = true;
     cx.timer.after(250, () => {
@@ -311,7 +333,7 @@ export default class ReviewPane {
         const px = Math.round((1 - 2 * CHAT_SHARE) * this.height);
         run("pane.resize", { pane: me.pane, direction: "down", px });
       }
-      try { localStorage.setItem("sized", "1"); } catch {}
+      try { localStorage.setItem(this.key("sized"), "1"); } catch {}
     });
   }
 
@@ -579,7 +601,7 @@ export default class ReviewPane {
       try {
         const file = nextVersion(reviewFile(this.review), await listReviews(this.review.repo, this.review.machine));
         this.review = { ...this.review, file, request: this.fields.request };
-        try { localStorage.setItem("file", file); } catch {}
+        try { localStorage.setItem(this.key("file"), file); } catch {}
         this.closeEditor();
         this.sel = null; this.notes = []; this.fields = {}; this.reviewText = null; this.placedFor = null;
         await prepareReview(this.review);
@@ -597,13 +619,34 @@ export default class ReviewPane {
     if (term) cx.spawn(async (cx) => { await pasteInto(term.terminal, `${reviewPath(this.review)} `, cx); });
   }
 
+  // The notes the status filter lets through; the same array until either changes.
+  visible() {
+    if (this.visibleFor?.notes !== this.notes || this.visibleFor.hidden !== this.hidden) {
+      this.visibleFor = { notes: this.notes, hidden: this.hidden, list: this.notes.filter((n) => !this.hidden.has(filterKey(n))) };
+    }
+    return this.visibleFor.list;
+  }
+
+  // Shows or hides one status; a new set, so visible() recomputes.
+  toggleFilter(key) {
+    const next = new Set(this.hidden);
+    next.has(key) ? next.delete(key) : next.add(key);
+    this.setHidden(next);
+  }
+
+  setHidden(hidden) {
+    this.hidden = hidden;
+    try { localStorage.setItem(this.key("hidden"), JSON.stringify([...hidden])); } catch {}
+  }
+
   // Where the open file's notes show, per side: [{ note, from, to }]. Line
   // numbers drift while you edit (local mode): then a note follows its code.
   placed() {
     const d = this.diff;
-    if (this.placedFor?.diff === d && this.placedFor.notes === this.notes) return this.placedFor.sides;
+    const notes = this.visible();
+    if (this.placedFor?.diff === d && this.placedFor.notes === notes) return this.placedFor.sides;
     const sides = [[], []];
-    for (const note of this.notes) {
+    for (const note of notes) {
       if (note.path !== d.path || note.from === null) continue;
       const lines = d.text[note.side], code = note.code;
       const at = (s) => code.every((c, k) => lines[s - 1 + k] === c);
@@ -617,7 +660,7 @@ export default class ReviewPane {
       }
       sides[note.side].push({ note, from, to: from + (note.to - note.from) });
     }
-    this.placedFor = { diff: d, notes: this.notes, sides };
+    this.placedFor = { diff: d, notes, sides };
     return sides;
   }
 
@@ -714,7 +757,7 @@ export default class ReviewPane {
 
   fileList(t, width) {
     const counts = new Map(); // path → { status: count }
-    for (const n of this.notes) {
+    for (const n of this.visible()) {
       if (isHint(n) && n.status !== "open") continue;
       const c = counts.get(n.path) ?? {}, key = isHint(n) ? "hint" : n.status;
       c[key] = (c[key] ?? 0) + 1;
@@ -879,7 +922,7 @@ export default class ReviewPane {
       .child(quiet("sel-clear", "✕", () => { this.sel = null; }));
     const editor = ed && this.editorCard(forFile ? `${ed.note ? "Edit" : "New"} file note · ${this.diff.path}`
       : ed.note ? `Edit note · ${ed.note.path}:${ed.note.from}${ed.note.to > ed.note.from ? `-${ed.note.to}` : ""}` : `New note · ${label}`, t);
-    const notes = ed ? [] : forFile ? this.notes.filter((n) => n.path === this.diff.path && n.from === null).map((note) => ({ note })) : this.selectedNotes();
+    const notes = ed ? [] : forFile ? this.visible().filter((n) => n.path === this.diff.path && n.from === null).map((note) => ({ note })) : this.selectedNotes();
     return v_flex().id("sel-panel").absolute().bottom(12).left((side ? size.old + HANDLE : 0) + 12)
       .w(Math.max(200, Math.min(560, sideWidth - 24))).gap(6).items_start()
       .font_family(settings().ui_font ?? "Geist").text_size(12)
@@ -991,7 +1034,7 @@ export default class ReviewPane {
 
   // Above the diff: the file, its notes, jumps, search and the view.
   toolbar(t, d) {
-    const fileNotes = this.notes.filter((n) => n.path === d.path && n.from === null);
+    const fileNotes = this.visible().filter((n) => n.path === d.path && n.from === null);
     const least = fileNotes.filter((n) => !isHint(n)).reduce((a, n) => a === null || rank(n.status) < rank(a) ? n.status : a, null);
     const hinted = fileNotes.some((n) => isHint(n) && n.status === "open");
     const tool = (id, text, action, enabled = true, on = false) => div().id(id).flex_none().px(6).py(1).rounded(5)
@@ -1040,7 +1083,7 @@ export default class ReviewPane {
     const parts = [];
     shown.forEach((status, i) => {
       if (i) parts.push(div().text_color(t.dim).child("|"));
-      parts.push(div().text_color(t[STATUS[status]]).child(`● ${count(status)}`));
+      parts.push(div().text_color(this.hidden.has(status) ? t.dim : t[STATUS[status]]).child(`● ${count(status)}`));
     });
     return h_flex().id("notes-button").flex_none().gap(4).px(6).py(2).rounded(5).items_center().cursor_pointer()
       .when(this.notesOpen, (el) => el.bg(t.selected))
@@ -1048,22 +1091,74 @@ export default class ReviewPane {
       .on_click((_e, cx) => {
         // The press that closed the list (outside it) shouldn't reopen it.
         if (!this.notesOpen && Date.now() - (this.notesClosedAt ?? 0) < 300) return;
-        this.notesOpen = !this.notesOpen; cx.notify();
+        this.notesOpen = !this.notesOpen; this.filterOpen = false; cx.notify();
       })
       .child(div().text_color(t.muted).child("Notes"))
       .children(parts)
       .when(hints.length > 0, (el) => el
         .child(div().ml(6).text_color(t.muted).child("Hints"))
-        .child(div().text_color(open ? t.ansi5 : t.dim).child(`● ${open}${open < hints.length ? `/${hints.length}` : ""}`)));
+        .child(div().text_color(open && !this.hidden.has("hint:open") ? t.ansi5 : t.dim).child(`● ${open}${open < hints.length ? `/${hints.length}` : ""}`)));
+  }
+
+  // The sliders icon opens the status filter; accent while it hides something.
+  filterButton(t) {
+    return h_flex().id("filter-button").flex_none().gap(4).px(6).py(2).rounded(5).items_center().cursor_pointer()
+      .text_color(this.hidden.size ? t.accent : t.muted)
+      .when(this.filterOpen, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (!this.filterOpen && Date.now() - (this.filterClosedAt ?? 0) < 300) return;
+        this.filterOpen = !this.filterOpen; this.notesOpen = false; cx.notify();
+      })
+      .child(svg("mods/review/filter.svg").size(14).flex_none())
+      .when(this.hidden.size > 0, (el) => el.child(`${this.hidden.size} hidden`));
+  }
+
+  // Which statuses the notes list, the file list and the diff show.
+  filterPopup(t) {
+    const { quiet } = this.controls(t);
+    return v_flex().id("filter-popup").absolute().top(this.headerHeight).left(10).w(220).py(6).rounded(8)
+      .bg(t.popover).border(1).border_color(t.border).shadow_md().text_size(12)
+      .on_mouse_down_out((_e, cx) => { this.filterOpen = false; this.filterClosedAt = Date.now(); cx.notify(); })
+      .children(FILTERS.map(([title, entries]) => v_flex().px(10).py(2)
+        .child(div().py(2).text_size(11).text_color(t.dim).child(title))
+        .children(entries.map(([key, label, color]) => {
+          const on = !this.hidden.has(key);
+          return h_flex().id(`filter-${key}`).gap(8).px(4).py(2).rounded(5).items_center().cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.toggleFilter(key); cx.notify(); })
+            .child(div().w(12).flex_none().text_color(on ? t.foreground : t.dim).child(on ? "☑" : "☐"))
+            .child(div().flex_none().text_size(10).text_color(on ? color(t) : t.dim).child(key.startsWith("hint:") ? "◆" : "●"))
+            .child(div().text_color(on ? t.foreground : t.dim).child(label));
+        }))))
+      .child(this.filterActions(t, quiet));
+  }
+
+  // Every new pane starts from the default; it's shared by all reviews.
+  filterActions(t, quiet) {
+    const atDefault = sameSet(this.hidden, new Set(defaultHidden()));
+    const custom = !sameSet(new Set(defaultHidden()), new Set(DEFAULT_HIDDEN));
+    return v_flex().px(10).pt(4).items_end()
+      .child(h_flex().gap(4)
+        .when(this.hidden.size > 0, (el) => el.child(quiet("filter-all", "Show all", () => this.setHidden(new Set()))))
+        .when(!atDefault, (el) => el.child(quiet("filter-reset", "Reset", () => this.setHidden(new Set(defaultHidden()))))))
+      .child(h_flex().gap(4)
+        .when(custom, (el) => el.child(quiet("filter-builtin", "Reset default", () => {
+          setShared("review.hidden", null);
+          this.setHidden(new Set(DEFAULT_HIDDEN));
+        })))
+        .child(atDefault
+          ? div().px(6).py(2).text_color(t.dim).child("Default")
+          : quiet("filter-default", "Save as default", () => setShared("review.hidden", [...this.hidden]))));
   }
 
   // Every note of the review, in file-list order; a click opens it.
   notesPopup(t) {
     const order = new Map((this.files ?? []).map((f, i) => [f.path, i]));
     const pos = (n) => order.get(n.path) ?? Infinity;
-    const notes = this.notes.filter((n) => !isReview(n))
+    const notes = this.visible().filter((n) => !isReview(n))
       .sort((a, b) => pos(a) - pos(b) || a.path.localeCompare(b.path) || (a.from ?? 0) - (b.from ?? 0));
-    const reviewNotes = this.notes.filter(isReview), ed = this.editor?.review ? this.editor : null;
+    const reviewNotes = this.visible().filter(isReview), ed = this.editor?.review ? this.editor : null;
     const { button } = this.controls(t);
     return v_flex().id("notes-popup").absolute().top(this.headerHeight).left(10).w(Math.max(260, Math.min(640, this.width - 20)))
       .max_h(Math.max(120, this.height * 0.6)).overflow_y_scroll().py(4).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
@@ -1081,7 +1176,7 @@ export default class ReviewPane {
           .when(!ed, (el) => el.child(button("review-note-add", "Add review note", (cx) => this.openEditor({ path: REVIEW_NOTE, side: null, from: null, to: null, code: "", review: true }, cx)))))
         .children(reviewNotes.map((n, k) => this.noteCard(n, `review-${k}`, t).w_full()))
         .when(Boolean(ed), (el) => el.child(this.editorCard(ed?.note ? "Edit review note" : ed?.hint ? "New review note (from the hint)" : "New review note", t).w_full())))
-      .when(!notes.length, (el) => el.child(div().px(10).py(6).text_color(t.dim).child("No notes on files yet.")))
+      .when(!notes.length, (el) => el.child(div().px(10).py(6).text_color(t.dim).child(this.hidden.size ? "No notes on files with the shown statuses." : "No notes on files yet.")))
       .children(notes.map((n, k) => {
         const here = order.has(n.path);
         const where = n.from === null ? `${n.path} · file` : `${n.path}:${n.from}${n.to > n.from ? `-${n.to}` : ""}${n.side === 0 ? " (old)" : ""}`;
@@ -1124,6 +1219,7 @@ export default class ReviewPane {
           del > 0 && div().flex_none().text_color(t.ansi1).child(`−${del}`),
           this.fields.request && div().flex_none().max_w(240).text_color(t.muted).truncate().child(this.fields.request),
           this.notesButton(t),
+          this.filterButton(t),
           this.notesError && div().flex_none().max_w(400).text_color(t.blocked).truncate().child(this.notesError),
           this.diff?.plain && div().flex_none().text_color(t.blocked).child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo"),
           div().flex_1(),
@@ -1155,6 +1251,7 @@ export default class ReviewPane {
         .child(this.fileList(t, size.list))
         .child(this.divider("divider-list", "list", t, () => { this.listWidth = null; }))
         .child(this.diffView(t, size)))
-      .when(this.notesOpen, (el) => el.child(this.notesPopup(t)));
+      .when(this.notesOpen, (el) => el.child(this.notesPopup(t)))
+      .when(this.filterOpen, (el) => el.child(this.filterPopup(t)));
   }
 }

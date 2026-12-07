@@ -40,6 +40,9 @@ field that holds exactly one option lists all the others.
      - dots coloured `accent` (note), `ansi3` (drafted), `ansi2` (posted),
        plus `ansi1` (discarded) when there are any;
      - `Hints ● open[/total]` in `ansi5`;
+   - a 14px sliders icon (`mod/filter.svg`, `svg("mods/review/filter.svg")`).
+     It turns accent-coloured with `n hidden` while the status filter hides
+     something;
    - a spacer;
    - *Review file: `<file>` → chat* and *New version*;
    - dim `repo · chat: <terminal>`.
@@ -165,6 +168,17 @@ The mod binds no keys. The person binds its actions in `keys.json` under
 While a text field or the editor has the keyboard, a bound plain or shift
 letter is typed into it instead of running its action.
 
+**Status filter:** the sliders icon opens a 220px popover. It has ☑/☐ rows
+with a coloured ● per note status and a ◆ per hint status, plus *Show all*.
+Hidden statuses leave the notes list, the file list dots, the diff markers
+and cards, and note jumps. The header counts dim them.
+
+New panes start from the default, which hides `posted`, `discarded` and
+done/dismissed hints. *Save as default* stores the current choice with
+`setShared("review.hidden", [...])`, *Reset default* clears it again
+(`null`), and *Reset* puts the pane back on the default. A pane's own choice
+lives in its `localStorage`.
+
 **New version** starts `<branch>-NN-<v+1>.md` in the same pane, with the
 current SHAs and the previous request.
 
@@ -180,8 +194,9 @@ current SHAs and the previous request.
 - `main.js`: with `props().review` it renders the pane, otherwise the start
   dialog.
 - Pane props: `{ review: { mode, base, head, repo, machine, file, request },
-  tab, terminal, opened }`. `opened` keeps the per-view `localStorage` of
-  reviews apart when a tab is reused.
+  tab, terminal, opened }`. Copies of a mod share one `localStorage`, so
+  the pane prefixes its keys (`file`, `request`, `sized`, `hidden`) with
+  `opened`.
 - Commands:
   - The dialog runs `tab.new`, `pane.split {mod: "review", props}` and
     `pane.swap {target}` through `exec("herdr-app", ["do", …])`, because
@@ -234,6 +249,9 @@ current SHAs and the previous request.
   the mod to type the letter itself while a field has the keyboard. Track
   focus with the states' `focus`/`blur` events, look the key up in
   `keys.json` and call `state.replace(char)`.
+- **`localStorage` is shared between copies of the mod**, even with
+  different props. Without a per-review prefix, a new review picks up another
+  review's file and filter.
 - **Open panes don't hot-reload mod code.** Test in a freshly opened review.
 - **Platform:** `exec` has no stdin, so file contents go through a temporary
   file. Mods may write only under Herdr's home. bat runs on the Mac even for

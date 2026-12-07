@@ -147,7 +147,7 @@ export default class StartDialog {
           ({ tab, terminal } = shell);
           below = await paneOf(terminal, cx);
         }
-        // `opened` keeps each review's per-view storage apart, even in a reused tab.
+        // `opened` names the review: its pane prefixes its localStorage keys with it.
         const pane = await app("pane.split", { pane: below, direction: "down", mod: "review", props: { review, tab, terminal, opened: Date.now() } });
         await app("pane.swap", { pane: pane.pane, target: below });
         closeOverlay(props().overlay);

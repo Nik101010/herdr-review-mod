@@ -260,6 +260,25 @@ terminal), whatever runs there.
   start of the Note) in file-list order; picking one opens its file and
   selects its lines (file notes: their panel). Notes on files outside the diff
   are listed but can't be opened.
+- **Status filter:** the sliders icon in the header, next to the notes button,
+  opens a list of checkboxes, one per note status (note, drafted, posted,
+  discarded) and per hint status (open, done, dismissed). Unchecked
+  statuses are left out of:
+  - the notes list (including *Whole review*);
+  - the file list's dots;
+  - the diff's markers and note cards;
+  - *File notes*;
+  - *Notes ↑↓*.
+
+  The header counts keep counting them, dimmed. While something is hidden,
+  the icon is accent-coloured with `n hidden`, and *Show all* shows
+  everything.
+- A new pane starts from the default filter. Built in, only `note`, `drafted`
+  and open hints show. *Save as default* in the filter makes the pane's
+  current choice the default for every new review (`setShared("review.hidden")`).
+  *Reset* puts the pane back on the default; *Reset default*, shown while a
+  saved default differs from the built-in one, restores the built-in one.
+  A pane's own changes are kept for that pane, across reloads.
 - *Review file → chat* in the header pastes the review file's path into the
   chat.
 - The mod re-reads the review file when it changes, so edits made by the agent

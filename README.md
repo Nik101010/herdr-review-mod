@@ -54,6 +54,11 @@ In the review pane:
 - **Header:**
   - `Notes ● n | ● n | ● n` counts notes by status. Click it for the list of
     all notes and the notes on the whole review.
+  - The sliders icon filters notes and hints by status. Hidden ones leave the
+    notes list, the file list and the diff; the counts in the header stay.
+    By default only `note`, `drafted` and open hints show. *Save as default*
+    makes your choice the default for new reviews. *Reset* goes back to the
+    default, *Reset default* back to the built-in one.
   - *Review file → chat* pastes the review file's path into the chat.
   - *New version* starts the next version of the review file.
 
