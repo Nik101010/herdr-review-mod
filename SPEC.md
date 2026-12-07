@@ -371,11 +371,11 @@ and change together with it.
 
 ## Repo and distribution
 
-One personal git repo (private identity, no remote for now):
+One personal git repo (private identity, origin on GitHub):
 
 ```
 herdr-review/
-  SPEC.md
+  README.md, RECIPE.md, SPEC.md
   mod/                          → symlink to ~/.config/herdr-app/mods/review
     main.js, mod.json, …
     instructions.md             copied into each repo's .review/ for agents
