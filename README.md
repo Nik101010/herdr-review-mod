@@ -85,6 +85,50 @@ The instructions cover only the file format, never comment style. Your
 project's conventions stay in charge. Nothing under `.review/` is committed:
 the mod adds it to `.git/info/exclude`.
 
+## Keys
+
+The review pane is focusable: clicking a line or a file gives it the
+keyboard, and so does `pane.go` (`cmd-alt-↑/↓` by default). The mod binds
+no keys itself. Bind the actions you want in the `mod:review` section of
+`~/.config/herdr-app/keys.json`. They work only while a review pane has the
+keyboard:
+
+```json
+"mod:review": {
+  "d": "review.next_change", "shift-d": "review.prev_change",
+  "c": "review.next_note",   "shift-c": "review.prev_note",
+  "n": "review.add_note",    "shift-n": "review.add_file_note",
+  "cmd-f": "review.search",  "g": "review.filter",
+  "l": "review.line",
+  "v": "review.toggle_view", "o": "review.notes",
+  "escape": "review.close"
+}
+```
+
+| Action               | What it does                                             | Suggested key |
+|----------------------|----------------------------------------------------------|---------------|
+| `review.next_change` / `review.prev_change` | next / previous change block | `d` / `shift-d` |
+| `review.next_note` / `review.prev_note`     | next / previous note or hint, selecting its lines | `c` / `shift-c` |
+| `review.add_note`      | note on the selected lines                             | `n` |
+| `review.add_file_note` | note on the whole file                                 | `shift-n` |
+| `review.search`        | into the search field                                  | `cmd-f` |
+| `review.filter`        | into the file list's filter field                      | `g` |
+| `review.line`          | into the line field                                    | `l` |
+| `review.toggle_view`   | *Diff* ↔ *File*                                        | `v` |
+| `review.notes`         | open / close the notes list                            | `o` |
+| `review.close`         | closes the innermost open thing, one per press: editor, notes list, field, file notes, selection | `escape` |
+| `review.next_file` / `review.prev_file` | next / previous file in the list (with the filter) | `]` / `[` |
+| `review.send`          | the selection to the chat, else the file's path        | `s` |
+| `review.review_file`   | the review file's path to the chat                     | `r` |
+
+Single letters are fine. Herdr's bindings come before a text field, so while
+the search, line or filter field or the note editor has the keyboard, the
+mod types the bound character into it instead of running the action. It
+looks the character up in `keys.json`, so a letter (or `shift-`letter) bound
+twice types the first match. Keys with `cmd`, `ctrl` or `alt`, and `escape`,
+always run their action.
+Don't bind `enter`: the search and line fields need it.
+
 ## Docs
 
 - [SPEC.md](SPEC.md): the full behaviour and the review file format.

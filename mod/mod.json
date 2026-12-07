@@ -1,6 +1,7 @@
 {
   "place": "none",
   "title": "Review",
+  "focusable": true,
   "overlay": { "kind": "dialog", "width": 480, "height": 640 },
   "palette": [
     { "title": "Start review", "command": "mod.open", "args": { "name": "review" }, "words": "diff code review compare branches" }

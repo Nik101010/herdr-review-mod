@@ -23,7 +23,7 @@ Status: built step by step (see git history). Open technical risks are listed at
   with whatever tooling the machine has.
 - No rules about comment wording. Tone and conventions are the concrete
   project's business; the agent instructions only specify the file format.
-- No keyboard shortcuts in v1. Added later, per action, when missed.
+- No keys bound by the mod: the person binds its actions in keys.json (see Keys).
 - No remembered sizes across reviews.
 
 ## Diff modes
@@ -162,6 +162,40 @@ Two-dot (`A..B`) is not offered in v1.
   line.
 - The header and the toolbar keep to one line; their ⋯ button wraps them
   onto several lines so every button can be reached in a narrow pane.
+
+## Keys
+
+- `mod.json` says `"focusable": true`: `pane.go` gives a review pane the
+  keyboard (it gets `"focus"` from `nextCommand()` and focuses its own
+  handle). Clicking a diff line or a file does too; Esc in a note editor or a
+  toolbar field hands the keyboard back to the pane.
+- The mod binds no keys. Its actions are bound in the `mod:review` section of
+  the person's `keys.json` (`"d": "review.next_change"`) and arrive through
+  `nextCommand()`, so they act only while a review pane has the keyboard.
+
+| Action               | What it does                                             | Suggested key |
+|----------------------|----------------------------------------------------------|---------------|
+| `review.next_change` / `review.prev_change` | next / previous change block | `d` / `shift-d` |
+| `review.next_note` / `review.prev_note`     | next / previous note or hint, selecting its lines | `c` / `shift-c` |
+| `review.add_note`      | note on the selected lines                             | `n` |
+| `review.add_file_note` | note on the whole file                                 | `shift-n` |
+| `review.search`        | into the search field                                  | `cmd-f` |
+| `review.filter`        | into the file list's filter field                      | `g` |
+| `review.line`          | into the line field                                    | `l` |
+| `review.toggle_view`   | *Diff* ↔ *File*                                        | `v` |
+| `review.notes`         | open / close the notes list                            | `o` |
+| `review.close`         | closes the innermost open thing, one per press: editor, notes list, field, file notes, selection | `escape` |
+| `review.next_file` / `review.prev_file` | next / previous file in the list (with the filter) | `]` / `[` |
+| `review.send`          | the selection to the chat, else the file's path        | `s` |
+| `review.review_file`   | the review file's path to the chat                     | `r` |
+
+- Herdr's bindings come before text fields, so a bound letter would never
+  reach the search, line or filter field or the note editor. While one of
+  them has the keyboard, the mod reads `mod:review` from `keys.json`, finds
+  a single-character key (optionally `shift-`) bound to the action and types
+  that character with `replace()` instead. Modifier keys and `escape` always
+  run the action.
+- Don't bind `enter`: it would no longer submit the search and line fields.
 
 ## Agent interaction
 

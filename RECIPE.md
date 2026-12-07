@@ -152,6 +152,19 @@ field that holds exactly one option lists all the others.
   up.
 - In the editor, Enter breaks the line, ⌘↩ saves and Esc cancels.
 
+**Keys:** the pane is focusable (`pane.go`, or a click on a line or file).
+The mod binds no keys. The person binds its actions in `keys.json` under
+`"mod:review"`, e.g. `"d": "review.next_change"`:
+- `next_change`/`prev_change`, `next_note`/`prev_note`;
+- `next_file`/`prev_file`;
+- `add_note`, `add_file_note`;
+- `send`, `review_file`;
+- `search`, `filter`, `line`, `toggle_view`, `notes`;
+- `close` (one level per press).
+
+While a text field or the editor has the keyboard, a bound plain or shift
+letter is typed into it instead of running its action.
+
 **New version** starts `<branch>-NN-<v+1>.md` in the same pane, with the
 current SHAs and the previous request.
 
@@ -161,6 +174,9 @@ current SHAs and the previous request.
   - `place: "none"`;
   - the overlay `{ kind: "dialog", width: 480, height: 640 }`;
   - the palette entry `mod.open {name: "review"}`.
+- `mod.json` also says `"focusable": true`. The pane holds a
+  `cx.focus_handle()` on its root (`track_focus`) and reads `nextCommand()`
+  in a loop.
 - `main.js`: with `props().review` it renders the pane, otherwise the start
   dialog.
 - Pane props: `{ review: { mode, base, head, repo, machine, file, request },
@@ -214,6 +230,10 @@ current SHAs and the previous request.
     when `secondary` (⌘) is set.
   - Handlers inside virtual-list rows don't fire. Use the list's own handlers
     (`on_mouse_down` with `local_position`).
+- **Herdr's key bindings win over text fields.** Single-letter bindings need
+  the mod to type the letter itself while a field has the keyboard. Track
+  focus with the states' `focus`/`blur` events, look the key up in
+  `keys.json` and call `state.replace(char)`.
 - **Open panes don't hot-reload mod code.** Test in a freshly opened review.
 - **Platform:** `exec` has no stdin, so file contents go through a temporary
   file. Mods may write only under Herdr's home. bat runs on the Mac even for
@@ -241,5 +261,8 @@ current SHAs and the previous request.
   and sets the hint `done`.
 - *File* shows the whole file. Searching a word highlights it, and Enter
   jumps between hits.
+- With `"mod:review": {"d": "review.next_change", "n": "review.add_note"}`
+  in keys.json, clicking a line and pressing `d` jumps to the next change.
+  `n` opens the editor, and typing `d` and `n` in it inserts the letters.
 - In a narrow pane, `⋯` wraps the header and toolbar so every button is
   reachable.

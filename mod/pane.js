@@ -1,7 +1,7 @@
 // The review pane: file list and side-by-side diff, above the chat terminal.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { run, theme, settings, panes, watchFolder, window } from "herdr";
+import { run, theme, settings, panes, watchFolder, window, nextCommand, readTextFile, appHome } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
@@ -37,6 +37,10 @@ const colorOf = (n, t) => !isHint(n) ? t[STATUS[n.status] ?? "dim"]
 const dotRank = (key) => key === "hint" ? ORDER.length : rank(key);
 const dotColor = (key, t) => key === "hint" ? t.ansi5 : t[STATUS[key] ?? "dim"];
 const textOf = (n) => (isHint(n) ? n.hint : n.note) ?? "";
+
+// A key that types a character: "n", "shift-n" (N), "/".
+const typable = (key) => /^(shift-)?[^-]$/.test(key) || key === "-";
+const charOf = (key) => key.startsWith("shift-") ? key.slice(6).toUpperCase() : key;
 
 const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T", "ansi3"], U: ["U", "ansi2"] };
 
@@ -89,10 +93,90 @@ export default class ReviewPane {
     this.pending = null; // a note to show once its file's diff is loaded
     this.wide = { header: false, toolbar: false }; // bars wrapped onto several lines
     this.headerHeight = 30;
+    this.typing = null; // the field that has the keyboard: filter, line, search or editor
+    for (const [name, state] of [["filter", this.filterInput], ["line", this.lineInput], ["search", this.searchInput]]) {
+      state.on("focus", () => { this.typing = name; });
+      state.on("blur", () => { if (this.typing === name) this.typing = null; });
+    }
+    this.handle = cx.focus_handle(); // the pane's keyboard, for key commands
     this.closed = false;
+    this.listen(cx);
     this.prepare(cx);
     this.refresh(cx);
     this.follow(cx);
+  }
+
+  // Key commands: keys.json binds keys to them in its "mod:review" section,
+  // e.g. "d": "review.next_change". pane.go sends "focus".
+  listen(cx) {
+    cx.spawn(async (cx) => {
+      while (!this.closed) {
+        const name = await nextCommand();
+        if (this.closed) return;
+        if (!(await this.typed(name))) this.command(name, cx);
+        cx.notify();
+      }
+    });
+  }
+
+  command(name, cx) {
+    const d = this.diff?.path === this.selected && this.diff?.rows?.length ? this.diff : null;
+    const actions = {
+      focus: () => this.handle.focus(),
+      next_change: () => d && this.step("change", 1, cx),
+      prev_change: () => d && this.step("change", -1, cx),
+      next_note: () => d && this.step("note", 1, cx),
+      prev_note: () => d && this.step("note", -1, cx),
+      next_file: () => this.stepFile(1, cx),
+      prev_file: () => this.stepFile(-1, cx),
+      add_note: () => this.sel && this.noteSelection(cx),
+      add_file_note: () => d && this.noteFile(cx),
+      send: () => this.sel ? this.sendSelection(cx) : this.sendFile(cx),
+      review_file: () => this.sendReviewFile(cx),
+      toggle_view: () => d && this.togglePreview(cx),
+      search: () => this.searchInput.focus(),
+      filter: () => this.filterInput.focus(),
+      line: () => this.lineInput.focus(),
+      notes: () => { this.notesOpen = !this.notesOpen; },
+      close: () => this.dismiss(),
+    };
+    actions[name]?.();
+  }
+
+  // Herdr's key bindings come before a text field, so a letter bound to a
+  // command never reaches the search field or the note editor. While one has
+  // the keyboard, the command's key (looked up in keys.json) is typed instead.
+  async typed(name) {
+    const field = { filter: this.filterInput, line: this.lineInput, search: this.searchInput, editor: this.editor?.state }[this.typing];
+    if (!field) return false;
+    let keys = {};
+    try { keys = JSON.parse((await readTextFile(`${appHome()}/keys.json`)) ?? "{}")["mod:review"] ?? {}; } catch {}
+    const key = Object.keys(keys).find((k) => keys[k] === `review.${name}` && typable(k));
+    if (!key) return false;
+    field.replace(charOf(key));
+    // In case replace() reports no "change" of its own.
+    this.filter = this.filterInput.value();
+    if (this.searchInput.value() !== this.search) { this.search = this.searchInput.value(); this.hit = -1; }
+    return true;
+  }
+
+  // Esc: closes the innermost open thing, one per press.
+  dismiss() {
+    if (this.editor) this.closeEditor();
+    else if (this.notesOpen) this.notesOpen = false;
+    else if (this.typing) this.typing = null;
+    else if (this.fileNotes) this.fileNotes = false;
+    else this.sel = null;
+    this.handle.focus();
+  }
+
+  // The next or previous file in the list (filtered; folded folders count too).
+  stepFile(dir, cx) {
+    const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const files = (this.files ?? []).filter((f) => words.every((w) => f.path.toLowerCase().includes(w)));
+    const paths = treeRows(files, new Set()).filter((row) => row.type === "file").map((row) => row.path);
+    const next = paths[paths.indexOf(this.selected) + dir];
+    if (next) this.select(next, cx);
   }
 
   close() {
@@ -551,12 +635,26 @@ export default class ReviewPane {
     state.set_auto_grow(3, 10);
     // The textarea reports Enter as a submit too (after breaking the line): only ⌘↩ saves.
     state.on("submit", (e, cx) => { if (e.secondary) this.saveNote(cx); });
+    state.on("focus", () => { this.typing = "editor"; });
+    state.on("blur", () => { if (this.typing === "editor") this.typing = null; });
     this.editor = { ...target, state, error: "", saving: false };
     state.focus();
     cx.timer.after(100, () => state.focus());
   }
 
+  // A new note on the selected lines.
+  noteSelection(cx) {
+    const lines = this.selectedLines();
+    if (lines.length) this.openEditor({ path: this.diff.path, side: this.sel.side, from: lines[0], to: lines.at(-1), code: this.selectedCode(lines) }, cx);
+  }
+
+  noteFile(cx) {
+    this.sel = null;
+    this.openEditor({ path: this.diff.path, side: null, from: null, to: null, code: "" }, cx);
+  }
+
   closeEditor() {
+    if (this.typing === "editor") this.typing = null;
     this.editor?.state.release();
     this.editor = null;
   }
@@ -603,7 +701,7 @@ export default class ReviewPane {
     return h_flex().id(`f:${f.path}`).h(22).flex_none().pl(pad + 14).pr(8).gap(6).items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.select(f.path, cx); cx.notify(); })
+      .on_click((_e, cx) => { this.handle.focus(); this.select(f.path, cx); cx.notify(); })
       .child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[color]).child(letter))
       .child(div().flex_1().min_w(0).truncate().text_color(f.kind === "D" ? t.muted : t.foreground).child(row.label))
       .when(Boolean(row.notes), (el) => el.children(Object.entries(row.notes ?? {})
@@ -749,7 +847,7 @@ export default class ReviewPane {
     const ed = this.editor, { button, quiet, card } = this.controls(t);
     return card()
       .on_key_down((e, cx) => {
-        if (e.key === "escape") { this.closeEditor(); cx.stop_propagation(); cx.notify(); }
+        if (e.key === "escape") { this.closeEditor(); this.handle.focus(); cx.stop_propagation(); cx.notify(); }
         else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.saveNote(cx); cx.stop_propagation(); }
       })
       .child(div().text_color(t.dim).truncate().child(title))
@@ -772,12 +870,12 @@ export default class ReviewPane {
     const sideWidth = side ? size.new : size.old;
     const bar = ed ? null : forFile ? h_flex().gap(8).items_center().px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
       .child(div().text_color(t.foreground).max_w(Math.max(120, sideWidth - 230)).truncate().child(`${this.diff.path} · whole file`))
-      .child(button("file-note", "Add file note", (cx) => this.openEditor({ path: this.diff.path, side: null, from: null, to: null, code: "" }, cx)))
+      .child(button("file-note", "Add file note", (cx) => this.noteFile(cx)))
       .child(quiet("file-clear", "✕", () => { this.fileNotes = false; }))
       : h_flex().gap(8).items_center().px(10).py(6).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
       .child(div().text_color(t.foreground).max_w(Math.max(120, sideWidth - 330)).truncate().child(label))
       .child(button("sel-send", "Send to chat", (cx) => this.sendSelection(cx), lines.length > 0 && Boolean(this.terminal())))
-      .child(button("sel-note", "Add note", (cx) => this.openEditor({ path: this.diff.path, side, from: lines[0], to: lines.at(-1), code: this.selectedCode(lines) }, cx), lines.length > 0))
+      .child(button("sel-note", "Add note", (cx) => this.noteSelection(cx), lines.length > 0))
       .child(quiet("sel-clear", "✕", () => { this.sel = null; }));
     const editor = ed && this.editorCard(forFile ? `${ed.note ? "Edit" : "New"} file note · ${this.diff.path}`
       : ed.note ? `Edit note · ${ed.note.path}:${ed.note.from}${ed.note.to > ed.note.from ? `-${ed.note.to}` : ""}` : `New note · ${label}`, t);
@@ -839,6 +937,7 @@ export default class ReviewPane {
       // shift-press extends the current selection.
       .on_mouse_down("left", (e, cx) => {
         if (this.editor) return; // the note being written keeps its lines
+        this.handle.focus();
         this.fileNotes = false;
         const zoom = settings().zoom ?? 1, x = (e.local_position?.x ?? 0) / zoom, y = (e.local_position?.y ?? 0) / zoom;
         const side = !this.preview && x < size.old + HANDLE / 2 ? 0 : 1, row = this.rowAt(y);
@@ -1001,6 +1100,12 @@ export default class ReviewPane {
     const size = this.layout();
     const files = this.files ?? [], add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
     return v_flex().id("review-root").relative().size_full().bg(t.background).text_color(t.foreground).text_size(13)
+      .track_focus(this.handle)
+      // Esc in a toolbar field gives the keyboard back to the pane.
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape" || !this.typing) return;
+        this.typing = null; this.handle.focus(); cx.stop_propagation(); cx.notify();
+      })
       .on_size_change((size, cx) => {
         const zoom = settings().zoom ?? 1;
         this.height = size.height / zoom; this.width = size.width / zoom;
