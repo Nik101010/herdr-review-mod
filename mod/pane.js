@@ -27,6 +27,14 @@ const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 
 const STATUS = { note: "accent", drafted: "ansi3", posted: "ansi2", discarded: "ansi1" };
 const ORDER = Object.keys(STATUS);
 const rank = (status) => { const i = ORDER.indexOf(status); return i < 0 ? -1 : i; };
+// The agent's hints: purple while open, faded once done, grey when dismissed.
+const isHint = (n) => n.kind === "hint";
+const colorOf = (n, t) => !isHint(n) ? t[STATUS[n.status] ?? "dim"]
+  : n.status === "open" ? t.ansi5 : n.status === "done" ? t.ansi5 + "70" : t.dim;
+// File list dots: notes by status, then open hints.
+const dotRank = (key) => key === "hint" ? ORDER.length : rank(key);
+const dotColor = (key, t) => key === "hint" ? t.ansi5 : t[STATUS[key] ?? "dim"];
+const textOf = (n) => (isHint(n) ? n.hint : n.note) ?? "";
 
 const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T", "ansi3"], U: ["U", "ansi2"] };
 
@@ -425,8 +433,8 @@ export default class ReviewPane {
     const term = this.terminal();
     if (!term) return;
     const heading = note.raw.match(/^## (.+)$/m)?.[1].trim() ?? note.path;
-    const words = note.note.replace(/\s+/g, " ").trim(), start = words.length > 60 ? `${words.slice(0, 60)}…` : words;
-    const text = `Note ${this.chatPath(`.review/${reviewFile(this.review)}`, term)} › ${heading}${start ? ` ("${start}")` : ""} `;
+    const words = textOf(note).replace(/\s+/g, " ").trim(), start = words.length > 60 ? `${words.slice(0, 60)}…` : words;
+    const text = `${isHint(note) ? "Hint" : "Note"} ${this.chatPath(`.review/${reviewFile(this.review)}`, term)} › ${heading}${start ? ` ("${start}")` : ""} `;
     cx.spawn(async (cx) => { await pasteInto(term.terminal, text, cx); });
   }
 
@@ -537,7 +545,7 @@ export default class ReviewPane {
 
   openEditor(target, cx) {
     this.closeEditor();
-    const state = TextareaState.new({ value: target.note?.note ?? "", placeholder: "Note for the agent…" });
+    const state = TextareaState.new({ value: target.note?.note ?? target.value ?? "", placeholder: "Note for the agent…" });
     state.set_auto_grow(3, 10);
     // The textarea reports Enter as a submit too (after breaking the line): only ⌘↩ saves.
     state.on("submit", (e, cx) => { if (e.secondary) this.saveNote(cx); });
@@ -560,7 +568,10 @@ export default class ReviewPane {
     cx.spawn(async (cx) => {
       try {
         if (ed.note) await editNote(this.review, ed.note, text);
-        else await addNote(this.review, { path: ed.path, side: ed.side, from: ed.from, to: ed.to, code: ed.code, note: text });
+        else {
+          await addNote(this.review, { path: ed.path, side: ed.side, from: ed.from, to: ed.to, code: ed.code, note: text });
+          if (ed.hint) await setStatus(this.review, ed.hint, "done"); // agreed: the note takes over
+        }
         await this.loadNotes();
         if (this.editor === ed) { this.closeEditor(); if (ed.from !== null && !ed.note) this.sel = null; }
       } catch (e) { ed.error = String(e.message ?? e); ed.saving = false; }
@@ -594,8 +605,8 @@ export default class ReviewPane {
       .child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[color]).child(letter))
       .child(div().flex_1().min_w(0).truncate().text_color(f.kind === "D" ? t.muted : t.foreground).child(row.label))
       .when(Boolean(row.notes), (el) => el.children(Object.entries(row.notes ?? {})
-        .sort(([a], [b]) => rank(a) - rank(b))
-        .map(([status, n]) => div().flex_none().text_size(10).text_color(t[STATUS[status] ?? "dim"]).child(`● ${n}`))))
+        .sort(([a], [b]) => dotRank(a) - dotRank(b))
+        .map(([status, n]) => div().flex_none().text_size(10).text_color(dotColor(status, t)).child(`● ${n}`))))
       .when(f.binary, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child("bin")))
       .when(!f.binary && f.add > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi2).child(`+${f.add}`)))
       .when(!f.binary && f.del > 0, (el) => el.child(div().flex_none().text_size(10).text_color(t.ansi1).child(`−${f.del}`)));
@@ -604,8 +615,9 @@ export default class ReviewPane {
   fileList(t, width) {
     const counts = new Map(); // path → { status: count }
     for (const n of this.notes) {
-      const c = counts.get(n.path) ?? {};
-      c[n.status] = (c[n.status] ?? 0) + 1;
+      if (isHint(n) && n.status !== "open") continue;
+      const c = counts.get(n.path) ?? {}, key = isHint(n) ? "hint" : n.status;
+      c[key] = (c[key] ?? 0) + 1;
       counts.set(n.path, c);
     }
     // Every word must appear in the path; while filtering, folders stay open.
@@ -616,8 +628,8 @@ export default class ReviewPane {
     const listed = new Set((this.files ?? []).map((f) => f.path));
     const outside = [...counts].filter(([path]) => !listed.has(path) && words.every((w) => path.toLowerCase().includes(w)));
     const note = this.files === null ? "Loading…" : this.error || (!this.files.length ? "No changes." : !files.length ? "No matches." : "");
-    const dots = (c) => Object.entries(c).sort(([a], [b]) => rank(a) - rank(b))
-      .map(([status, n]) => div().flex_none().text_size(10).text_color(t[STATUS[status] ?? "dim"]).child(`● ${n}`));
+    const dots = (c) => Object.entries(c).sort(([a], [b]) => dotRank(a) - dotRank(b))
+      .map(([status, n]) => div().flex_none().text_size(10).text_color(dotColor(status, t)).child(`● ${n}`));
     return v_flex().w(width).flex_none().h_full().min_w(0).overflow_hidden().bg(t.surface)
       .child(h_flex().h(TOOLBAR).flex_none().px(6).items_center().border_b(1).border_color(t.border)
         .child(Input.new(this.filterInput).w_full().h(22).px(6).rounded(5).border(1).border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground)))
@@ -680,6 +692,19 @@ export default class ReviewPane {
     return out;
   }
 
+  // A hint's outcomes: agreed (a note of the reviewer's own follows), done
+  // (handled elsewhere) or dismissed; a closed one can be reopened.
+  hintActions(hint, k, quiet) {
+    if (hint.status !== "open") return [quiet(`hint-reopen-${k}`, "Reopen", (cx) => this.changeStatus(hint, "open", cx))];
+    return [
+      quiet(`hint-agree-${k}`, "Agree", (cx) => this.openEditor({
+        path: hint.path, side: hint.side, from: hint.from, to: hint.to, code: hint.code.join("\n"), value: hint.hint, hint,
+      }, cx)),
+      quiet(`hint-done-${k}`, "Done", (cx) => this.changeStatus(hint, "done", cx)),
+      quiet(`hint-dismiss-${k}`, "Dismiss", (cx) => this.changeStatus(hint, "dismissed", cx)),
+    ];
+  }
+
   // Notes on the selection (or the file's own notes) and what to do with them.
   notePanel(t, size) {
     const ed = this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
@@ -709,16 +734,18 @@ export default class ReviewPane {
       .child(quiet("sel-clear", "✕", () => { this.sel = null; }));
     const noteCard = ({ note }, k) => card().id(`note-${k}`)
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(10).font_semibold().text_color(t[STATUS[note.status] ?? "dim"]).child(note.status))
+        .child(div().text_size(10).font_semibold().text_color(colorOf(note, t)).child(isHint(note) ? `hint · ${note.status}` : note.status))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim)
           .child(note.from === null ? `${note.path} · whole file` : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`))
         .child(quiet(`note-chat-${k}`, "→ chat", (cx) => this.sendNote(note, cx)))
-        .child(quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)))
-        .child(note.status === "discarded"
-          ? quiet(`note-restore-${k}`, "Restore", (cx) => this.changeStatus(note, note.comment ? "drafted" : "note", cx))
-          : quiet(`note-discard-${k}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)))
-        .child(quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx))))
-      .child(div().text_color(t.foreground).child(note.note || "—"))
+        .children(isHint(note) ? this.hintActions(note, k, quiet) : [
+          quiet(`note-edit-${k}`, "Edit", (cx) => this.openEditor({ note, side: note.side }, cx)),
+          note.status === "discarded"
+            ? quiet(`note-restore-${k}`, "Restore", (cx) => this.changeStatus(note, note.comment ? "drafted" : "note", cx))
+            : quiet(`note-discard-${k}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)),
+          quiet(`note-del-${k}`, "Delete", (cx) => this.removeNote(note, cx)),
+        ]))
+      .child(div().text_color(t.foreground).child(textOf(note) || "—"))
       .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
       .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
     const editor = ed && card()
@@ -770,8 +797,11 @@ export default class ReviewPane {
       if (!n) return null;
       const here = placed[side].filter((p) => n >= p.from && n <= p.to);
       if (!here.length) return null;
-      const least = here.reduce((a, b) => rank(b.note.status) < rank(a.note.status) ? b : a);
-      return { color: t[STATUS[least.note.status] ?? "dim"], count: here.length };
+      // Notes show before hints; among hints an open one.
+      const notes = here.filter((p) => !isHint(p.note));
+      if (!notes.length) return { color: colorOf((here.find((p) => p.note.status === "open") ?? here[0]).note, t), count: here.length };
+      const least = notes.reduce((a, b) => rank(b.note.status) < rank(a.note.status) ? b : a);
+      return { color: colorOf(least.note, t), count: here.length };
     };
     const row = (r, i) => h_flex().w_full().h_full()
       .child(this.cell(d.old[r.o - 1] ?? [], r.o, 0, picked(i, 0) && r.o ? t.selection : r.kind === "del" || r.kind === "change" ? red : null, mark(0, r.o), gutter, size.old, t))
@@ -844,7 +874,8 @@ export default class ReviewPane {
   // Above the diff: the file, its notes, jumps, search and the view.
   toolbar(t, d) {
     const fileNotes = this.notes.filter((n) => n.path === d.path && n.from === null);
-    const least = fileNotes.reduce((a, n) => a === null || rank(n.status) < rank(a) ? n.status : a, null);
+    const least = fileNotes.filter((n) => !isHint(n)).reduce((a, n) => a === null || rank(n.status) < rank(a) ? n.status : a, null);
+    const hinted = fileNotes.some((n) => isHint(n) && n.status === "open");
     const tool = (id, text, action, enabled = true, on = false) => div().id(id).flex_none().px(6).py(1).rounded(5)
       .text_color(enabled ? t.muted : t.dim)
       .when(on, (el) => el.bg(t.selected))
@@ -862,7 +893,8 @@ export default class ReviewPane {
           .child(tool("t-file", "File", (cx) => { if (!this.preview) this.togglePreview(cx); }, true, this.preview)),
         tool("t-file-notes", fileNotes.length ? `File notes ${fileNotes.length}` : "File note", () => {
           this.closeEditor(); this.fileNotes = !this.fileNotes; if (this.fileNotes) this.sel = null;
-        }, true, this.fileNotes).when(Boolean(least), (el) => el.text_color(t[STATUS[least] ?? "dim"])),
+        }, true, this.fileNotes).when(Boolean(least), (el) => el.text_color(t[STATUS[least] ?? "dim"]))
+          .when(!least && hinted, (el) => el.text_color(t.ansi5)),
         tool("t-send-file", "→ chat", (cx) => this.sendFile(cx), Boolean(this.terminal())),
         sep(),
         div().flex_none().text_color(t.dim).child(`Changes ${blocks}`),
@@ -884,7 +916,8 @@ export default class ReviewPane {
 
   // `Notes ● 3 | ● 2 | ● 1` by status; a click lists them all.
   notesButton(t) {
-    const count = (status) => this.notes.filter((n) => n.status === status).length;
+    const count = (status) => this.notes.filter((n) => !isHint(n) && n.status === status).length;
+    const hints = this.notes.filter(isHint), open = hints.filter((n) => n.status === "open").length;
     const shown = ORDER.filter((status) => status !== "discarded" || count(status) > 0);
     const parts = [];
     shown.forEach((status, i) => {
@@ -900,7 +933,10 @@ export default class ReviewPane {
         this.notesOpen = !this.notesOpen; cx.notify();
       })
       .child(div().text_color(t.muted).child("Notes"))
-      .children(parts);
+      .children(parts)
+      .when(hints.length > 0, (el) => el
+        .child(div().ml(6).text_color(t.muted).child("Hints"))
+        .child(div().text_color(open ? t.ansi5 : t.dim).child(`● ${open}${open < hints.length ? `/${hints.length}` : ""}`)));
   }
 
   // Every note of the review, in file-list order; a click opens it.
@@ -919,9 +955,9 @@ export default class ReviewPane {
         const where = n.from === null ? `${n.path} · file` : `${n.path}:${n.from}${n.to > n.from ? `-${n.to}` : ""}${n.side === 0 ? " (old)" : ""}`;
         return h_flex().id(`notes-${k}`).flex_none().px(10).py(4).gap(8).items_center()
           .when(here, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.goToNote(n, cx)))
-          .child(div().flex_none().text_size(10).text_color(t[STATUS[n.status] ?? "dim"]).child("●"))
+          .child(div().flex_none().text_size(10).text_color(colorOf(n, t)).child(isHint(n) ? "◆" : "●"))
           .child(div().flex_none().max_w(320).truncate().text_color(here ? t.foreground : t.dim).child(where))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(n.note.replace(/\s+/g, " ")));
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(textOf(n).replace(/\s+/g, " ")));
       }));
   }
 

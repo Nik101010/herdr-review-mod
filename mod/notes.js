@@ -103,13 +103,17 @@ function parse(raw) {
     return m ? m[1].trim().replace(/^\\## /gm, "## ") : null;
   };
   const from = h[2] ? +h[2] : null;
+  // The agent's hints (`- kind: hint`) point the reviewer at something.
+  const kind = field("kind") === "hint" ? "hint" : "note";
   return {
     raw, path: h[1], from, to: h[3] ? +h[3] : from,
     side: from === null ? null : field("side") === "old" ? 0 : 1,
-    status: field("status") ?? "note",
+    kind,
+    status: field("status") ?? (kind === "hint" ? "open" : "note"),
     remote: raw.match(/^- remote:[ \t]*(.+)$/m)?.[1].trim() ?? null,
     code: code ? code[2].split("\n") : [],
     note: text("Note") ?? "",
+    hint: kind === "hint" ? text("Hint") ?? "" : null,
     comment: text("Comment"),
   };
 }

@@ -201,6 +201,17 @@ terminal), whatever runs there.
 - Selecting a noted line shows its notes (status, Note, Comment if drafted)
   above the selection bar, with *→ chat*, *Edit*, *Discard* (or *Restore*:
   back to `drafted` with a Comment, else `note`) and *Delete*.
+- **Hints** are the agent's: places it wants the reviewer to look at closely
+  (`- kind: hint`, text under `**Hint:**`), e.g. written while preparing the
+  review. They show in purple: gutter marker, a count of open hints in the
+  file list, `Hints ● n` in the header, ◆ in the notes list; *Notes ↑↓* stops
+  at them too. A hint's card offers *→ chat* and, while `open`:
+  - *Agree*: a note editor on the same lines, prefilled with the hint's text;
+    saving adds the note and sets the hint `done`.
+  - *Done*: handled otherwise (e.g. a comment elsewhere); faded purple.
+  - *Dismiss*: the reviewer disagrees; grey.
+  - A closed hint can be set back to `open` (*Reopen*). Hints can't be edited
+    or deleted in the mod; they are never posted.
 - A note's *→ chat* pastes `Note .review/<file> › <heading> ("<start of the
   Note>…")`, so the agent can find it to talk about it.
 - When line numbers drift (local edits), a note is shown where its code
@@ -326,6 +337,7 @@ Each note is one `##` section, separated by `---`:
 | Comment, `drafted`, `posted`          | agent                       |
 | `remote`, Discussion                  | agent                       |
 | `request`                             | start dialog or agent       |
+| Hints; their status                   | agent; mod                  |
 
 Both sides must keep unknown lines intact when rewriting a section.
 

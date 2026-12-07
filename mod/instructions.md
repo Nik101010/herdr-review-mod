@@ -15,7 +15,8 @@ This file is written by the mod and replaced when the mod changes; don't edit it
   working file.
 - `Note <review file> › <heading> ("<start of the note>…")` points at a note
   in the review file: the section with that `##` heading (several may share
-  it; the quoted start of its Note tells them apart).
+  it; the quoted start of its Note tells them apart). `Hint …` points at one
+  of your hints the same way.
 - Paths are relative to the folder the chat runs in. When the reviewed repo
   is another worktree (e.g. `.claude/worktrees/<name>/`), they start with
   that folder; `- repo:` in the review file names the reviewed worktree, and
@@ -97,6 +98,38 @@ Each note is one `##` section, preceded by a `---` line:
 - `**Comment:**` the final text to post. Absent until you draft it; it goes
   last, separated by a blank line.
 
+### Hints
+
+Hints are yours: places you want the reviewer to look at closely (risky
+logic, a decision worth questioning, something you're unsure about). They are
+never posted.
+
+````markdown
+---
+
+## src/auth/login.ts:42-47
+- side: new
+- kind: hint
+- status: open
+
+```ts
+<the referenced lines, verbatim>
+```
+
+**Hint:** <why the reviewer should look here>
+````
+
+- Same heading, side and code block rules as notes; a hint on a whole file
+  has only `<path>` as heading. Keep each hint short and specific.
+- `status`: `open` (new) → set by the reviewer in the mod: `done` (agreed and
+  handled, e.g. the reviewer wrote a note of their own) or `dismissed`
+  (the reviewer disagrees). Write new hints as `open`; don't change the status
+  of existing ones unless asked.
+- Preparing a review before the reviewer opens it: create the review file
+  yourself with the header described above (`<branch>-<NN>-01.md`, the next
+  free review number) and add hints; the reviewer picks that file when
+  starting the review. If a review file is already current, add hints to it.
+
 ### Status flow
 
 | status    | meaning                                    | set by |
@@ -125,6 +158,7 @@ Each note is one `##` section, preceded by a `---` line:
 | `status: note`, `discarded`           | mod                      |
 | Comment, `drafted`, `posted`          | you (`discarded` when agreed) |
 | `remote`, Discussion, `request`       | you                      |
+| Hints (`kind: hint`, `**Hint:**`)     | you; their status: mod   |
 
 - Edit sections in place. Keep lines you don't know about intact, and don't
   reorder, reformat or renumber sections.
