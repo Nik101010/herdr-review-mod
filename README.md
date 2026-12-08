@@ -25,6 +25,12 @@ herdr-app check ~/.config/herdr-app/mods/review
 Nothing is installed globally. Without `mod/bin/bat` the diff shows without
 syntax colours.
 
+Cmd-clicking review files (see Use) needs a personal layout: Herdr uses mod
+link handlers only there. Clone `main` once (palette → *Duplicate layout*,
+or `herdr-app do layout.clone '{"name":"main","as":"main-review"}'`); Herdr
+adds the mod to the clone's `link_handlers` itself. A clone isn't updated
+with Herdr's `main`; clone again to pick up its changes.
+
 ## Use
 
 1. Command palette → **Start review**.
@@ -42,6 +48,11 @@ syntax colours.
 3. Open it in **This tab** (your focused terminal moves below the review) or
    in a **New tab** (a plain shell in the folder you started in). Start your
    agent there yourself.
+
+To pick up an earlier review, pick its file in step 2 and click *↺ Restore
+its repositories*: the repos and branches come from the file's header. A
+branch deleted since then is compared at the commit the header recorded.
+Cmd-clicking a review file's path in a terminal does the same in one step.
 
 In the review pane:
 
@@ -94,6 +105,13 @@ When a review opens, the mod copies the format description to
 `.review/herdr-review-mod-instructions.md` next to the review file. The review
 file's header points there. So *Review file → chat* plus a sentence like
 "draft comments for my notes" is enough for an agent to find its way.
+
+Agents can also open the review for you, with a file, lines, view and filter
+of their choosing. A local agent runs `mod/open` with the review file and
+where to start. A remote agent prints the same target as a `file://` link,
+and you Cmd-click it.
+The review opens above the agent's terminal, in place of the review already
+open there.
 
 The instructions cover only the file format, never comment style. Your
 project's conventions stay in charge. Nothing under `.review/` is committed:

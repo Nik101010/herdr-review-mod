@@ -1,0 +1,39 @@
+#!/bin/sh
+# Opens a review in Herdr, above the terminal this runs in (an agent's), in
+# place of a review open in its tab. Local terminals only: remote ones print
+# the same target for the reviewer to Cmd-click.
+#
+#   open <review file>[?project=…&path=…&line=…&side=old&view=file&notes=open&show=…]
+#
+# The target's syntax is in instructions.md ("Opening the review").
+set -eu
+target=${1:?usage: open <review file>[?key=value&…]}
+terminal=${HC_TERMINAL_ID:?not in a Herdr terminal}
+command -v herdr-app >/dev/null || { echo "herdr-app not found: print the target for the reviewer to Cmd-click instead" >&2; exit 1; }
+
+file=${target%%\?*}
+query=${target#"$file"}
+case $file in
+  "~"|"~/"*) file=$HOME${file#\~} ;;
+  /*) ;;
+  *) file=$PWD/$file ;;
+esac
+[ -f "$file" ] || { echo "no review file at $file" >&2; exit 1; }
+
+# JSON string contents: backslashes and quotes escaped.
+esc() { printf %s "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+field() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p"; }
+
+# The terminal's pane: focusing it shows the agent's tab.
+herdr-app do pane.focus --terminal "$terminal" >/dev/null
+status=$(herdr-app status)
+below=$(printf %s "$status" | field focused_pane)
+tab=$(printf %s "$status" | field tab)
+[ -n "$below" ] && [ -n "$tab" ] || { echo "couldn't find the terminal's pane" >&2; exit 1; }
+
+opened=$(date +%s)000
+props="{\"open\":\"$(esc "$file$query")\",\"tab\":\"$tab\",\"terminal\":\"$(esc "$terminal")\",\"opened\":$opened}"
+pane=$(herdr-app do pane.split --pane "$below" --direction down --mod review --props "$props" | field pane)
+[ -n "$pane" ] || { echo "couldn't open the review pane" >&2; exit 1; }
+herdr-app do pane.swap --pane "$pane" --target "$below" >/dev/null
+echo "review opened: $file$query"

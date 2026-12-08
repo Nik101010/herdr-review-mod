@@ -6,19 +6,9 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, props, closeOverlay, theme, spaces, panes, focused, nextCommand } from "herdr";
 import { repoRoot, branches, currentBranch, defaultBase, verify, worktrees } from "./git.js";
-import { listReviews, branchPrefix, nextReview, checkName, projectName } from "./notes.js";
+import { listReviews, branchPrefix, nextReview, checkName, projectName, readReview, parseReview, restoreReview } from "./notes.js";
 import { typeKey } from "./keys.js";
-
-// `herdr-app do` prints what a command made; run() returns nothing.
-async function app(command, args) {
-  for (const [k, v] of Object.entries(args)) if (v === undefined || v === null) throw new Error(`${command}: missing ${k}`);
-  const flags = Object.entries(args).flatMap(([k, v]) => [`--${k}`, typeof v === "string" ? v : JSON.stringify(v)]);
-  const r = await exec("herdr-app", ["do", command, ...flags]);
-  let out = null;
-  try { out = JSON.parse(r.stdout); } catch {}
-  if (r.code !== 0 || !out || out.error) throw new Error(out?.error || r.stderr.trim() || `${command} failed`);
-  return out;
-}
+import { app } from "./app.js";
 
 // tab.new reports { space, tab, terminal } but no pane: find it once the model shows it.
 async function paneOf(terminal, cx) {
@@ -81,6 +71,8 @@ export default class StartDialog {
     this.inputs = {};
     this.reviews = []; // existing review files in the review folder's .review/
     this.reviewsDir = null;
+    this.restorable = null; // the picked review file's repos: { file, projects }
+    this.pinned = null; // the review folder while its repos are restored from a file in it
     this.current = null; // the checked-out branch
     this.trees = []; // the repo's worktrees: [{ path, branch, label }]
     this.tree = undefined; // the reviewed worktree's folder
@@ -168,6 +160,7 @@ export default class StartDialog {
   // Where .review/ goes: the reviewed worktree, or the start folder when the
   // review is of another repo and the reviewer keeps it there.
   dir() {
+    if (this.pinned) return this.pinned;
     const first = this.first();
     if (!first) return this.home ?? null;
     return this.elsewhere() && this.at === "home" ? this.home : first.repo;
@@ -197,6 +190,46 @@ export default class StartDialog {
   follow(name, cx) {
     if (name === "repo") this.followRepo(cx);
     if (name === "worktree") this.followTree(cx);
+    if (name === "file") this.followFile(cx);
+  }
+
+  // An existing review file in the field: its header's repos can be restored.
+  followFile(cx) {
+    const file = this.file.value().trim(), dir = this.dir();
+    if (this.pinned && file !== this.restored) this.pinned = null;
+    if (this.restorable?.file === file) return;
+    this.restorable = null;
+    if (this.add || !dir || !this.reviews.includes(file)) return;
+    cx.spawn(async (cx) => {
+      const text = await readReview({ dir, file, machine: this.on }).catch(() => null);
+      const projects = parseReview(text).projects;
+      if (this.file.value().trim() !== file || !projects.length) return;
+      this.restorable = { file, projects };
+      cx.notify();
+    });
+  }
+
+  // The picked file's repos become the review's, as its header has them;
+  // the review file stays where it is.
+  restore(cx) {
+    const { file } = this.restorable ?? {};
+    if (!file || this.busy) return;
+    const dir = this.dir();
+    cx.spawn(async (cx) => {
+      this.busy = true;
+      try {
+        const { projects } = await restoreReview(`${dir}/.review/${file}`, this.on);
+        for (const p of projects) p.main = (await worktrees(p.repo, this.on))[0]?.path ?? p.repo;
+        this.projects = projects;
+        this.pinned = dir; this.restored = file;
+        this.repoSeq++;
+        this.repo.set_value(""); this.request.set_value("");
+        this.root = null; this.trees = []; this.tree = undefined;
+        this.error = "";
+      } catch (e) { this.error = String(e.message ?? e); }
+      this.busy = false;
+      cx.notify();
+    });
   }
 
   // The field that has the keyboard: the review pane types into it.
@@ -306,7 +339,9 @@ export default class StartDialog {
           below = await paneOf(terminal, cx);
         }
         // `opened` names the review: its pane prefixes its localStorage keys with it.
-        const pane = await app("pane.split", { pane: below, direction: "down", mod: "review", props: { review, tab, terminal, opened: Date.now() } });
+        const opened = Date.now();
+        const pane = await app("pane.split", { pane: below, direction: "down", mod: "review", props: { review, tab, terminal, opened } });
+        try { localStorage.setItem(`${opened}:pane`, pane.pane); } catch {}
         await app("pane.swap", { pane: pane.pane, target: below });
         closeOverlay(props().overlay);
       } catch (e) {
@@ -385,6 +420,7 @@ export default class StartDialog {
         .child(div().id(`project-del-${i}`).px(6).rounded(5).cursor_pointer().text_color(t.dim).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => {
             this.projects.splice(i, 1);
+            this.pinned = null;
             cx.spawn(async (cx) => { await this.syncReviews(); cx.notify(); });
             cx.notify();
           })
@@ -433,9 +469,14 @@ export default class StartDialog {
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => this.addAnother(cx))
             .child("+ Add another repository")))
-          .when(!add && (Boolean(r) || this.projects.length > 0), (el) => el
-            .when(this.elsewhere(), (el) => el.child(this.location(t)))
+          // A folder with review files but no repo still offers them to restore.
+          .when(!add && (Boolean(r) || this.projects.length > 0 || this.reviews.length > 0), (el) => el
+            .when(this.elsewhere() && !this.pinned, (el) => el.child(this.location(t)))
             .child(this.textField(t, `Review file · empty: new ${this.newFile()}`, "file", this.file, this.reviews))
+            .when(Boolean(this.restorable) && this.pinned === null, (el) => el.child(div().id("restore").text_size(12).text_color(t.muted).cursor_pointer()
+              .hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => this.restore(cx))
+              .child(`↺ Restore its repositories: ${this.restorable.projects.map(titleOf).join(", ")}`)))
             .child(h_flex().gap(4).items_center()
               .child(div().text_size(11).text_color(t.muted).mr(6).child("Open in"))
               .child(this.choice(t, "target", "this", "This tab", Boolean(this.here)))

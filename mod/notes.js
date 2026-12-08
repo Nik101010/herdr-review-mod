@@ -4,7 +4,7 @@
 // The mod adds sections, edits a section's Note and deletes sections; every
 // other line (the agent's Comment, status, anything unknown) is kept as is.
 import { exec, readTextFile, appHome } from "herdr";
-import { git } from "./git.js";
+import { git, repoRoot, verify } from "./git.js";
 import { fenceLanguage } from "./send.js";
 
 // The review file's name in .review/: review.file, e.g. "feature-login-01-02.md".
@@ -133,8 +133,9 @@ export function parseReview(text) {
 }
 
 const basename = (path) => path.replace(/\/+$/, "").split("/").pop();
-// "main @ a1b2c3d" → "main".
+// "main @ a1b2c3d" → "main", and the commit it was at: "a1b2c3d".
 const refOf = (value) => (value ?? "").split(" @ ")[0].trim() || null;
+const shaOf = (value) => { const sha = (value ?? "").split(" @ ")[1]?.trim(); return sha && sha !== "none" ? sha : null; };
 
 // One repo: the header's `- repo:` and its neighbours at the top level, or
 // several, each `- project: <name>` with its lines indented below it.
@@ -152,7 +153,11 @@ function parseProjects(head) {
   const project = (name, f) => {
     if (!f.repo) return null;
     const local = f.mode === "local";
-    return { name, repo: f.repo, mode: local ? "local" : "branches", base: local ? "HEAD" : refOf(f.base), head: local ? null : refOf(f.head), request: f.request || null };
+    return {
+      name, repo: f.repo, mode: local ? "local" : "branches", base: local ? "HEAD" : refOf(f.base), head: local ? null : refOf(f.head), request: f.request || null,
+      // Where the branches were when the review started: used when one is gone since.
+      at: local ? null : { base: shaOf(f.base), head: shaOf(f.head) },
+    };
   };
   const list = blocks.length ? blocks.map((b) => project(b.name, b.fields)) : [top.repo ? project(basename(top.repo), top) : null];
   return list.filter(Boolean);
@@ -224,6 +229,34 @@ function header(projects, lines) {
 }
 
 const headerOf = async (review) => header(review.projects, await Promise.all(review.projects.map((p) => projectLines(review.machine, p))));
+
+// A review again from its file (absolute path): the repos its header names,
+// each checked. A branch that's gone (merged and deleted) needs the commit the
+// header recorded for it; the pane then compares that (usableRef).
+export async function restoreReview(path, on) {
+  const m = path.match(/^(.*)\/\.review\/([^/]+\.md)$/);
+  if (!m) throw new Error(`Not a review file in a .review folder: ${path}`);
+  const text = await readTextFile(path, { on });
+  if (text === null) throw new Error(`No review file at ${path}.`);
+  const { projects } = parseReview(text);
+  if (!projects.length) throw new Error(`${m[2]} names no repository in its header.`);
+  for (const p of projects) {
+    if (!(await repoRoot(p.repo, on))) throw new Error(`${p.name}: ${p.repo} is no git repository${on ? ` on ${on}` : ""}.`);
+    if (p.mode === "local") continue;
+    for (const side of ["base", "head"]) {
+      if (!(await usableRef(p, side, on))) throw new Error(`${p.name}: neither ${p[side]} nor the commit it was at is in ${p.repo}.`);
+    }
+  }
+  return { dir: m[1], machine: on ?? null, file: m[2], projects };
+}
+
+// The ref to compare for a project's base or head: the branch, else the
+// commit the header recorded for it, else null.
+export async function usableRef(p, side, on) {
+  if (await verify(p.repo, p[side], on)) return p[side];
+  const sha = p.at?.[side];
+  return sha && (await verify(p.repo, sha, on)) ? sha : null;
+}
 
 export async function readReview(review) {
   return readTextFile(reviewPath(review), { on: review.machine });

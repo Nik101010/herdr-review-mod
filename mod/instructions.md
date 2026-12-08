@@ -200,6 +200,39 @@ never posted.
 - The mod may add or delete sections while you work: re-read the file right
   before editing it.
 
+## Opening the review
+
+You can open the review in the reviewer's Herdr window, e.g. after preparing
+it with hints, or to show the place you are talking about. It opens above
+your terminal, with the repos and diffs its review file's header names, and
+replaces a review open there. The target is the review file, optionally with
+where to start:
+
+```
+/path/to/.review/feature-login-01-02.md?project=api&path=src/auth/login.ts&line=42-47
+```
+
+- `project`: the project to show (several repos only).
+- `path`, `line` (`N` or `A-B`), `side` (`new`, default, or `old`): the file
+  and the lines to select.
+- `view`: `diff` (default) or `file` (the whole new file).
+- `notes=open`: the list of all notes and hints, open.
+- `show`: the statuses to show, separated by `+`: `note`, `drafted`,
+  `posted`, `discarded`, `hint:open`, `hint:done`, `hint:dismissed`, or
+  `all`. Without it, the reviewer's default.
+- Percent-encode spaces and other special characters in values.
+
+How:
+
+- Local terminal (`herdr-app` and `$HC_TERMINAL_ID` exist): run
+  `~/.config/herdr-app/mods/review/open '<target>'`. It shows your terminal's
+  tab.
+- Otherwise (e.g. a remote machine): write the target as a `file://` URL
+  with its absolute path, on a line of its own, e.g.
+  `file:///path/to/.review/feature-login-01-02.md?path=src/a.ts&line=42`;
+  the reviewer opens it with a Cmd-click. (A plain path works only without
+  `?…`.)
+
 ## Rules
 
 - Don't change source code during a review unless asked.

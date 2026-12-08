@@ -31,7 +31,10 @@ on `t.popover`, 13px text, 16px padding. From top to bottom:
 - *Review file in: Start folder · `<name>` | Repository · `<name>`*, with
   the `.review/` path in dim text, only when the first repo isn't the start
   folder's repository.
-- *Review file · empty: new `<name>`*, suggesting the files in `.review/`.
+- *Review file · empty: new `<name>`*, suggesting the files in `.review/`
+  (shown also in a folder outside git that has review files). For an
+  existing file whose header names repos, a muted *↺ Restore its
+  repositories: …* link takes them into the list.
 - *Open in*: *This tab | New tab*, with one dim line about what happens.
 - An error line in `t.blocked`.
 - Bottom right: *esc cancel* and a solid *Start review* button.
@@ -205,12 +208,19 @@ current SHAs and the previous request.
 - `mod.json` also says `"focusable": true`. The pane holds a
   `cx.focus_handle()` on its root (`track_focus`) and reads `nextCommand()`
   in a loop.
-- `main.js`: with `props().review` it renders the pane, otherwise the start
+- `mod.json` declares a link handler for `.review/<name>.md` file links;
+  `link.js` exports `handleLink`.
+- `main.js`: with `props().review` it renders the pane; with `props().open`
+  (a target: review file plus `?project=…&path=…&line=…`, see SPEC.md) it
+  restores the review from the file's header first; otherwise the start
   dialog.
+- `mod/open`: a shell script for local agents. It focuses `$HC_TERMINAL_ID`'s
+  pane, reads its id and tab from `herdr-app status`, then splits and swaps
+  like the dialog.
 - Pane props: `{ review: { dir, machine, file, projects: [{ name, repo,
   mode, base, head, request }] }, tab, terminal, opened }`. Copies of a mod
   share one `localStorage`, so the pane prefixes its keys (`file`,
-  `request`, `sized`, `hidden`, `project`) with `opened`.
+  `request`, `sized`, `hidden`, `project`, `entry`, `pane`) with `opened`.
 - The review file's header is the list of projects: one repo as top-level
   `- repo:` lines, several as `- project: <name>` blocks. Notes of a
   several-repo review carry `- project:`.
@@ -269,6 +279,12 @@ current SHAs and the previous request.
 - **`localStorage` is shared between copies of the mod**, even with
   different props. Without a per-review prefix, a new review picks up another
   review's file and filter.
+- **A mod doesn't learn its pane's id**, and `herdr-app` can't list panes.
+  Openers record the id from `pane.split`'s output; otherwise the only
+  review pane in the tab is the pane's own. A review opened by target
+  replaces the tab's review: it sets shared `review.latest` only after its
+  first measurement (its height then is the chat's), and older panes close
+  themselves.
 - **Open panes don't hot-reload mod code.** Test in a freshly opened review.
 - **Platform:** `exec` has no stdin, so file contents go through a temporary
   file. Mods may write only under Herdr's home. bat runs on the Mac even for
@@ -296,6 +312,11 @@ current SHAs and the previous request.
   and sets the hint `done`.
 - *File* shows the whole file. Searching a word highlights it, and Enter
   jumps between hits.
+- In a terminal in the review's folder, `~/.config/herdr-app/mods/review/open
+  '.review/<file>?path=<file>&line=3'` opens the review above it with line 3
+  selected; running it again with `?notes=open` replaces that pane, and the
+  chat keeps about 28%. In a personal layout, Cmd-clicking the same target as a
+  `file://` URL in a terminal does the same.
 - With `"mod:review": {"d": "review.next_change", "n": "review.add_note"}`
   in keys.json, clicking a line and pressing `d` jumps to the next change.
   `n` opens the editor, and typing `d` and `n` in it inserts the letters.

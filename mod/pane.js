@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window, nextCommand, shared, 
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, projectName, REVIEW_NOTE } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE } from "./notes.js";
 import StartDialog from "./start.js";
 import { typeKey } from "./keys.js";
 
@@ -21,6 +21,9 @@ const SNAP = 12;
 const TOOLBAR = 30;
 // Remote repos can't be watched: poll them this often (ms).
 const REMOTE_POLL = 10000;
+
+// What a project's compared refs were checked for (checkRefs).
+const refKey = (p) => `${p.base}...${p.head}`;
 
 // Diff rows are 1.8 lines tall; a code character is about 0.62 em wide.
 const rowHeight = (size) => Math.ceil(size * 1.8), charWidth = (size) => size * 0.62;
@@ -127,7 +130,14 @@ export default class ReviewPane {
       state.on("blur", () => { if (this.typing === name) this.typing = null; });
     }
     this.handle = cx.focus_handle(); // the pane's keyboard, for key commands
+    this.refs = {}; // per project: the refs compared, { key, base, head } (usableRef)
+    this.paneId = null; // this pane's id, once known (pane())
+    this.replaces = Boolean(p.replaces); // a review pane opened earlier in this tab gives way (giveWay)
     this.closed = false;
+    // Where an `open` call or a link starts the pane (target.js); once, not on reloads.
+    let fresh = true;
+    try { fresh = localStorage.getItem(this.key("entry")) !== "1"; localStorage.setItem(this.key("entry"), "1"); } catch {}
+    if (p.entry && fresh) this.enter(p.entry);
     this.listen(cx);
     this.prepare(cx);
     this.refresh(cx);
@@ -137,8 +147,35 @@ export default class ReviewPane {
   // The shown project with where the review file is: what changes.js,
   // diff.js and notes.js take.
   get review() {
+    const p = this.project(), refs = this.refs[p.name];
+    const own = refs?.key === refKey(p) ? { base: refs.base, head: refs.head } : {};
+    return { ...p, ...own, dir: this.dir, machine: this.machine, file: this.file, projects: this.projects };
+  }
+
+  // A branch gone since the review started (merged and deleted) is compared
+  // at the commit the header recorded for it.
+  async checkRefs() {
     const p = this.project();
-    return { ...p, dir: this.dir, machine: this.machine, file: this.file, projects: this.projects };
+    if (p.mode !== "branches" || this.refs[p.name]?.key === refKey(p)) return;
+    const use = { key: refKey(p) };
+    for (const side of ["base", "head"]) use[side] = (await usableRef(p, side, this.machine)) ?? p[side];
+    this.refs[p.name] = use;
+  }
+
+  // The entry an `open` call or a link asks for: project, file and lines, view, lists.
+  enter(e) {
+    if (e.project && this.projects.some((p) => p.name === e.project)) {
+      this.current = e.project;
+      try { localStorage.setItem(this.key("project"), e.project); } catch {}
+    }
+    if (e.path) this.pending = { path: e.path, side: e.side ?? 1, from: e.from ?? null, to: e.to ?? null, spot: true };
+    if (e.view) this.preview = e.view === "file" && e.side !== 0;
+    if (e.notes) this.notesOpen = true;
+    if (e.show) {
+      const all = FILTERS.flatMap(([, list]) => list.map(([key]) => key));
+      const shown = e.show.includes("all") ? all : e.show.map((k) => k === "hint" ? "hint:open" : k);
+      this.setHidden(new Set(all.filter((k) => !shown.includes(k))));
+    }
   }
 
   project() {
@@ -242,6 +279,7 @@ export default class ReviewPane {
         this.again = false;
         try {
           await this.loadNotes();
+          await this.checkRefs();
           const files = await changedFiles(this.review);
           this.limited = files.length > MAX_FILES;
           this.files = files.slice(0, MAX_FILES);
@@ -403,9 +441,26 @@ export default class ReviewPane {
     });
   }
 
-  // This pane: the review mod pane in our tab.
+  // This pane. Mods don't learn their pane's id: whoever split it may have
+  // recorded it, else it's the only review pane in our tab.
   pane() {
-    return panes().find((x) => x.mod === "review" && x.tab === this.tab) ?? null;
+    const all = panes();
+    if (!this.paneId) {
+      try { this.paneId = localStorage.getItem(this.key("pane")); } catch {}
+      const ours = all.filter((x) => x.mod === "review" && x.tab === this.tab);
+      if (!this.paneId && ours.length === 1) this.paneId = ours[0].pane;
+    }
+    return all.find((x) => x.pane === this.paneId) ?? null;
+  }
+
+  // A review opened later in this tab by an `open` call takes over: this one closes.
+  giveWay() {
+    const latest = shared("review.latest");
+    if (this.leaving || latest?.tab !== this.tab || !(latest.opened > this.opened)) return;
+    const me = this.pane();
+    if (!me) return;
+    this.leaving = true;
+    run("pane.close", { pane: me.pane });
   }
 
   // Where references go: the terminal we started with, else the first in our tab.
@@ -415,18 +470,26 @@ export default class ReviewPane {
     return all.find((x) => x.terminal === this.shell) ?? all[0] ?? null;
   }
 
-  // Herdr splits 50:50. Once per review, move the boundary so the chat gets
-  // CHAT_SHARE: this pane is half the tab, so it grows by (1 - 2·share)·height.
+  // Herdr splits 50:50, so the chat is as tall as this pane first was. Once
+  // per review, move the boundary so the chat gets CHAT_SHARE of both. A
+  // review this one replaces closes once that height is known (its space
+  // comes to this pane); until then pane() isn't known and sizing waits.
   sizeOnce(cx) {
     let done = false;
     try { done = localStorage.getItem(this.key("sized")) === "1"; } catch {}
+    if (this.chatHeight === undefined) {
+      this.chatHeight = this.height;
+      if (this.replaces) setShared("review.latest", { tab: this.tab, opened: this.opened });
+    }
     if (done || this.sizing) return;
     this.sizing = true;
     cx.timer.after(250, () => {
+      this.sizing = false;
       const me = this.pane();
-      if (me && this.height > 0) {
-        const px = Math.round((1 - 2 * CHAT_SHARE) * this.height);
-        run("pane.resize", { pane: me.pane, direction: "down", px });
+      if (!me) return;
+      if (this.height > 0) {
+        const px = Math.round((1 - CHAT_SHARE) * (this.height + this.chatHeight) - this.height);
+        if (px) run("pane.resize", { pane: me.pane, direction: px > 0 ? "down" : "up", px: Math.abs(px) });
       }
       try { localStorage.setItem(this.key("sized"), "1"); } catch {}
     });
@@ -545,16 +608,23 @@ export default class ReviewPane {
   goToLine(text, cx) {
     const m = text.trim().match(/^(o)?\s*(\d+)$/i);
     if (!m || !this.diff?.rows?.length) return;
-    if (m[1] && this.preview) this.preview = false; // the old side shows in the diff only
-    const rows = this.rows(), side = m[1] ? 0 : 1, line = +m[2], key = side ? "n" : "o";
-    let row = rows.findIndex((r) => r[key] === line);
-    if (row < 0) { // past the end: the side's last line
-      row = rows.findLastIndex((r) => r[key] !== null && r[key] <= line);
-      if (row < 0) return;
-    }
-    this.sel = { side, from: row, to: row };
+    this.goToLines(m[1] ? 0 : 1, +m[2], +m[2], cx);
+  }
+
+  // Selects lines from–to of a side and shows them.
+  goToLines(side, from, to, cx) {
+    if (side === 0 && this.preview) this.preview = false; // the old side shows in the diff only
+    const rows = this.rows(), key = side ? "n" : "o";
+    const rowOf = (line) => {
+      const row = rows.findIndex((r) => r[key] === line);
+      // Past the end: the side's last line.
+      return row >= 0 ? row : rows.findLastIndex((r) => r[key] !== null && r[key] <= line);
+    };
+    const first = rowOf(from);
+    if (first < 0) return;
+    this.sel = { side, from: first, to: Math.max(first, rowOf(to)) };
     this.fileNotes = false;
-    this.jumpTo(row, cx);
+    this.jumpTo(first, cx);
   }
 
   // Rows whose text contains the search, per side: [{ row, side }] in row order.
@@ -626,6 +696,8 @@ export default class ReviewPane {
     this.pending = null;
     if (d.binary) return;
     this.closeEditor();
+    // A place an `open` call or a link names: a file, maybe lines in it.
+    if (note.spot) { if (note.from !== null && d.rows?.length) this.goToLines(note.side, note.from, note.to, cx); return; }
     if (note.from === null) { this.sel = null; this.fileNotes = true; cx.notify(); return; }
     if (note.side === 0) this.preview = false;
     const p = this.placed()[note.side].find((x) => x.note.raw === note.raw);
@@ -1355,6 +1427,7 @@ export default class ReviewPane {
   }
 
   render(cx) {
+    this.giveWay();
     const t = theme(), r = this.review, term = this.terminal();
     const title = `${this.projects.length > 1 ? `${r.name} · ` : ""}${r.mode === "local" ? "Local changes · HEAD ↔ working tree" : `${r.head} → ${r.base}`}`;
     if (this.diff && (settings().dark !== false) !== this.diffDark) this.loadDiff(cx);

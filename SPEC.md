@@ -70,7 +70,13 @@ Two-dot (`A..B`) is not offered in v1.
   while the agent works in another one.
 - **Review file** (optional): the file the notes go to. Suggestions list the
   existing files in `.review/` (picking one continues it); left empty, a new
-  file with the next number is started (see Review file → Naming).
+  file with the next number is started (see Review file → Naming). A start
+  folder outside git that has review files shows this field too.
+- **Restore** (an existing file whose header names repos): *↺ Restore its
+  repositories* below the field replaces the dialog's repos with the
+  header's (each checked: still a git repo, branches or the commits recorded
+  for them still there) and empties the form. The review file stays in the
+  folder it was found in; removing a repo or picking another file ends that.
 - **Request** (optional): free text such as an MR/PR number or URL, written to
   the review file's header as `- request:` (once: reopening the pane doesn't
   overwrite a later change by the agent).
@@ -86,7 +92,8 @@ Two-dot (`A..B`) is not offered in v1.
     the terminal in `panes()`.
   - Commands go through `herdr-app do` (it prints ids; `run()` returns nothing).
   - Review pane props: `{ review: { dir, machine, file, projects: [{ name,
-    repo, mode, base, head, request }] }, tab, terminal, opened }`; `dir` is
+    repo, mode, base, head, request, at }] }, tab, terminal, opened }`
+    (`at`: the commits the header recorded, restored reviews only); `dir` is
     the folder whose `.review/` holds the file. Panes from before projects
     have `{ mode, base, head, repo, machine, file, request }`: one project,
     `dir` = `repo`.
@@ -163,6 +170,48 @@ review file and one chat.
   *Whole review* holds the shown project's review notes.
 - Refreshes watch the shown repo and the `.review/` folder (when it's
   outside that repo).
+- A branch that no longer exists (merged and deleted) is compared at the
+  commit the header recorded for it (`head: gone @ 6360460`); the header then
+  shows that commit.
+
+## Opening from an agent or a link
+
+A review can open from its review file alone: the header names the repos
+and what to compare. The target is the file's path, optionally with where
+the pane starts (`target.js`):
+
+```
+/path/.review/feature-01-01.md?project=api&path=src/a.ts&line=42-47&side=old&view=file&notes=open&show=note+drafted+hint:open
+```
+
+`project`, `path` with `line` (`N` | `A-B`) and `side` (`new` | `old`),
+`view` (`diff` | `file`), `notes=open`, `show` (statuses separated by `+`
+or `,`, `all`; replaces the filter). Values are percent-decoded; unknown or
+invalid ones are ignored. The entry applies once per review, not on reloads.
+
+- **`mod/open <target>`** (local agents): needs `herdr-app` and
+  `$HC_TERMINAL_ID`. Focuses that terminal's pane (to learn its id and tab
+  from `herdr-app status`), splits it with the review pane (props `{ open:
+  "<absolute target>", tab, terminal, opened }`) and swaps it on top.
+- **Cmd-click** (`link.js`, `link_handlers` in `mod.json`: file links matching
+  `.review/<name>.md`; not the instructions file): local and remote
+  terminals. Herdr ends a plain path at `?`, so a target with a query is
+  written as a `file://` URL (`link.raw` keeps the query). Herdr uses mod
+  link handlers only in a personal layout (a clone of `main`; Herdr adds
+  `"link_handlers": ["review"]` to it); shipped layouts open the file as usual. Relative paths and `~/` resolve against the
+  terminal's folder on its machine. Review panes in that tab are closed,
+  then the same split and swap; props add `machine`.
+- The pane (`main.js`) reads the header (`restoreReview`): every repo must be
+  a git repo and its branches or their recorded commits must exist; else it
+  shows why it can't open. Then it is a review pane with props `{ review,
+  tab, terminal, opened, entry, replaces }`.
+- **One review per tab:** a pane opened this way replaces a review pane
+  already in the tab. Mods don't learn their pane's id; the opener records
+  it in localStorage (`<opened>:pane`), else a pane takes the only review
+  pane in its tab as its own. Once the new pane has measured itself it sets
+  shared `review.latest = { tab, opened }`; older review panes of that tab
+  close themselves. Its first height is the chat's (50:50 split), so the
+  chat still gets its share after the old pane's space came to the new one.
 
 ## File list
 
