@@ -1,12 +1,13 @@
 // The review pane: file list and side-by-side diff, above the chat terminal.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, VirtualListScrollHandle, TextareaState, Textarea, InputState, Input } from "gpui-base";
-import { run, theme, settings, panes, watchFolder, window, nextCommand, readTextFile, appHome, shared, setShared } from "herdr";
+import { run, theme, settings, panes, watchFolder, window, nextCommand, shared, setShared } from "herdr";
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
 import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, projectName, REVIEW_NOTE } from "./notes.js";
 import StartDialog from "./start.js";
+import { typeKey } from "./keys.js";
 
 // Share of the tab the chat terminal gets when a review opens.
 const CHAT_SHARE = 0.28;
@@ -48,10 +49,6 @@ const FILTERS = [
   ["Notes", ORDER.map((status) => [status, status, (t) => t[STATUS[status]]])],
   ["Hints", ["open", "done", "dismissed"].map((status) => [`hint:${status}`, status, (t) => colorOf({ kind: "hint", status }, t)])],
 ];
-
-// A key that types a character: "n", "shift-n" (N), "/".
-const typable = (key) => /^(shift-)?[^-]$/.test(key) || key === "-";
-const charOf = (key) => key.startsWith("shift-") ? key.slice(6).toUpperCase() : key;
 
 const KIND = { A: ["A", "ansi2"], M: ["M", "ansi3"], D: ["D", "ansi1"], T: ["T", "ansi3"], U: ["U", "ansi2"] };
 
@@ -160,7 +157,7 @@ export default class ReviewPane {
       while (!this.closed) {
         const name = await nextCommand();
         if (this.closed) return;
-        if (!(await this.typed(name))) this.command(name, cx);
+        if (!(await this.typed(name, cx))) this.command(name, cx);
         cx.notify();
       }
     });
@@ -190,17 +187,11 @@ export default class ReviewPane {
     actions[name]?.();
   }
 
-  // Herdr's key bindings come before a text field, so a letter bound to a
-  // command never reaches the search field or the note editor. While one has
-  // the keyboard, the command's key (looked up in keys.json) is typed instead.
-  async typed(name) {
-    const field = this.adder?.focusedInput() ?? { filter: this.filterInput, line: this.lineInput, search: this.searchInput, editor: this.editor?.state }[this.typing];
-    if (!field) return false;
-    let keys = {};
-    try { keys = JSON.parse((await readTextFile(`${appHome()}/keys.json`)) ?? "{}")["mod:review"] ?? {}; } catch {}
-    const key = Object.keys(keys).find((k) => keys[k] === `review.${name}` && typable(k));
-    if (!key) return false;
-    field.replace(charOf(key));
+  // A bound letter while a field or the note editor has the keyboard: typed into it (keys.js).
+  async typed(name, cx) {
+    if (this.adder?.focusedInput()) return this.adder.typed(name, cx);
+    const field = { filter: this.filterInput, line: this.lineInput, search: this.searchInput, editor: this.editor?.state }[this.typing];
+    if (!field || !(await typeKey(name, field))) return false;
     // In case replace() reports no "change" of its own.
     this.filter = this.filterInput.value();
     if (this.searchInput.value() !== this.search) { this.search = this.searchInput.value(); this.hit = -1; }

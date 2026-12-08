@@ -4,9 +4,10 @@
 // review pane it adds one more repo to the running review (`add`).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, closeOverlay, theme, spaces, panes, focused } from "herdr";
+import { exec, props, closeOverlay, theme, spaces, panes, focused, nextCommand } from "herdr";
 import { repoRoot, branches, currentBranch, defaultBase, verify, worktrees } from "./git.js";
 import { listReviews, branchPrefix, nextReview, checkName, projectName } from "./notes.js";
+import { typeKey } from "./keys.js";
 
 // `herdr-app do` prints what a command made; run() returns nothing.
 async function app(command, args) {
@@ -91,6 +92,8 @@ export default class StartDialog {
     this.file = this.input("file", "");
     this.request = this.input("request", "optional, e.g. !123 or a URL");
     this.worktree = this.input("worktree", "worktree");
+    this.closed = false;
+    if (!add) this.listen(cx); // in a review pane, the pane passes keys on
     cx.spawn(async (cx) => {
       try {
         const root = await repoRoot(this.folder, this.on);
@@ -199,6 +202,33 @@ export default class StartDialog {
   // The field that has the keyboard: the review pane types into it.
   focusedInput() {
     return this.field ? this.inputs[this.field] ?? null : null;
+  }
+
+  // The keys bound to review commands reach the dialog too (keys.js).
+  // Typing into a field comes first; review.close closes the dialog.
+  listen(cx) {
+    cx.spawn(async (cx) => {
+      while (!this.closed) {
+        const name = await nextCommand();
+        if (this.closed) return;
+        if (!(await this.typed(name, cx)) && name === "close") closeOverlay(props().overlay);
+        cx.notify();
+      }
+    });
+  }
+
+  // A bound letter into the field that has the keyboard; false when none typed.
+  async typed(name, cx) {
+    const field = this.focusedInput(), name0 = this.field;
+    if (!field || !(await typeKey(name, field))) return false;
+    // In case replace() reports no "change" of its own.
+    this.error = "";
+    this.follow(name0, cx);
+    return true;
+  }
+
+  close() {
+    this.closed = true;
   }
 
   release() {
