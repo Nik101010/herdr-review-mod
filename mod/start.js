@@ -4,11 +4,16 @@
 // review pane it adds one more repo to the running review (`add`).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, closeOverlay, theme, spaces, panes, focused, nextCommand } from "herdr";
+import { exec, props, closeOverlay, theme, spaces, panes, focused, nextCommand, readTextFile, appHome } from "herdr";
 import { repoRoot, branches, currentBranch, defaultBase, verify, worktrees } from "./git.js";
 import { listReviews, branchPrefix, nextReview, checkName, projectName, readReview, parseReview, restoreReview } from "./notes.js";
 import { typeKey } from "./keys.js";
 import { app } from "./app.js";
+import { pasteInto } from "./send.js";
+
+// Before the instructions, when they're pasted into an agent's chat.
+const INSTRUCTIONS_LEAD = "Instructions for the Herdr review mod, which I review code with. Keep them in mind for this session. " +
+  "When you create a review file yourself, also save them unchanged as herdr-review-mod-instructions.md in its .review folder.";
 
 // tab.new reports { space, tab, terminal } but no pane: find it once the model shows it.
 async function paneOf(terminal, cx) {
@@ -352,6 +357,20 @@ export default class StartDialog {
     });
   }
 
+  // The agent instructions into the focused terminal's chat, e.g. for an agent
+  // on another machine that is to prepare or open reviews itself.
+  sendInstructions(cx) {
+    if (!this.here || this.busy) return;
+    cx.spawn(async (cx) => {
+      try {
+        const text = await readTextFile(`${appHome()}/mods/review/instructions.md`);
+        if (text === null) throw new Error("The mod's instructions.md is missing.");
+        await pasteInto(this.here.terminal, `${INSTRUCTIONS_LEAD}\n\n${text.trim()}\n`, cx);
+        closeOverlay(props().overlay);
+      } catch (e) { this.error = String(e.message ?? e); cx.notify(); }
+    });
+  }
+
   // What an empty file field starts: the next review of the first repo's head branch.
   newFile() {
     const p = this.projects[0];
@@ -459,7 +478,13 @@ export default class StartDialog {
       .on_click((_e, cx) => action(cx))
       .child(label);
     return v_flex().id("review-start").size_full().p(16).gap(12).bg(t.popover).text_size(13).text_color(t.foreground)
-      .child(div().font_semibold().child(add ? "Add a repository to the review" : "Start review"))
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().font_semibold().child(add ? "Add a repository to the review" : "Start review"))
+        // For agents that start reviews themselves: they need the format first.
+        .when(!add && Boolean(this.here), (el) => el.child(div().id("send-instructions").px(8).py(2).rounded(5).text_size(12)
+          .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.sendInstructions(cx))
+          .child("Agent instructions → chat"))))
       .child(v_flex().id("start-fields").flex_1().min_h(0).overflow_y_scroll().gap(12)
         .when(this.home === undefined, (el) => el.child(div().text_color(t.muted).child("…")))
         .when(this.home !== undefined, (el) => el

@@ -14,7 +14,9 @@ span several repos, shown one at a time.
 **Start dialog** (palette entry *Start review*). An overlay dialog, 480×640,
 on `t.popover`, 13px text, 16px padding. From top to bottom:
 
-- Title *Start review*.
+- Title *Start review*; at its right a muted *Agent instructions → chat*
+  (only when a terminal pane has the keyboard) that pastes the instructions
+  into that terminal.
 - The repos added so far (only after *+ Add another repository*), one row
   each, `name · head → base` with ✕.
 - *Repository · `<top folder>`*: a folder relative to the start folder

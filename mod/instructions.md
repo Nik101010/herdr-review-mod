@@ -163,7 +163,10 @@ never posted.
 - Preparing a review before the reviewer opens it: create the review file
   yourself with the header described above (`<branch>-<NN>-01.md`, the next
   free review number) and add hints; the reviewer picks that file when
-  starting the review. If a review file is already current, add hints to it.
+  starting the review, or you open it (see Opening the review). If a review
+  file is already current, add hints to it. If the reviewer pasted these
+  instructions into the chat and `.review/herdr-review-mod-instructions.md`
+  doesn't exist yet, save them there unchanged.
 
 ### Status flow
 

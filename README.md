@@ -27,7 +27,7 @@ syntax colours.
 
 Cmd-clicking review files (see Use) needs a personal layout: Herdr uses mod
 link handlers only there. Clone `main` once (palette → *Duplicate layout*,
-or `herdr-app do layout.clone '{"name":"main","as":"main-review"}'`); Herdr
+or `herdr-app do layout.clone '{"name":"main","as":"main-mine"}'`); Herdr
 adds the mod to the clone's `link_handlers` itself. A clone isn't updated
 with Herdr's `main`; clone again to pick up its changes.
 
@@ -105,6 +105,12 @@ When a review opens, the mod copies the format description to
 `.review/herdr-review-mod-instructions.md` next to the review file. The review
 file's header points there. So *Review file → chat* plus a sentence like
 "draft comments for my notes" is enough for an agent to find its way.
+
+An agent that is to prepare or open reviews itself needs the format first,
+especially one on another machine: *Agent instructions → chat* at the top of
+the start dialog pastes them into the focused terminal (not sent), with a
+line asking the agent to keep them and save them next to review files it
+creates.
 
 Agents can also open the review for you, with a file, lines, view and filter
 of their choosing. A local agent runs `mod/open` with the review file and

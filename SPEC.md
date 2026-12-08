@@ -38,6 +38,12 @@ Two-dot (`A..B`) is not offered in v1.
 ## Starting a review
 
 - Palette entry **Start review** (declared in `mod.json` `palette`).
+- **Agent instructions → chat** (top right, when a terminal pane has the
+  keyboard): pastes a lead line and `mod/instructions.md` into that terminal
+  (pasted, not sent) and closes the dialog. For agents that start reviews
+  themselves, e.g. on another machine, where the mod hasn't copied the
+  instructions yet. A palette entry of its own isn't possible: entries call
+  `mod.open` without props, and mod commands reach only shown copies.
 - Opens a dialog: choose *Local* or *Branches* (pick base A and head B).
   The space may be on another machine (`exec(..., { on: space.machine })`).
 - **Start folder:** the focused pane's cwd (as the shipped mods do), or its
