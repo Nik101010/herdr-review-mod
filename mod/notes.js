@@ -1,4 +1,6 @@
-// The review file: <repo>/.review/<name>.md, notes as `##` sections (SPEC.md).
+// The review file: <dir>/.review/<name>.md, notes as `##` sections (SPEC.md).
+// `review`: { dir, machine, file, projects }; dir is where .review/ lives, each
+// project { name, repo, mode, base, head, request } one reviewed repo.
 // The mod adds sections, edits a section's Note and deletes sections; every
 // other line (the agent's Comment, status, anything unknown) is kept as is.
 import { exec, readTextFile, appHome } from "herdr";
@@ -12,14 +14,14 @@ export function reviewFile(review) {
   return `${review.mode === "local" ? "local" : `${review.head}..${review.base}`.replaceAll("/", "-")}.md`;
 }
 
-export const reviewPath = (review) => `${review.repo}/.review/${reviewFile(review)}`;
+export const reviewPath = (review) => `${review.dir}/.review/${reviewFile(review)}`;
 
 // How agents read the review file; the mod's instructions.md, copied next to it.
 const INSTRUCTIONS = "herdr-review-mod-instructions.md";
 
-// The review files in the repo's .review/, most recently changed first.
-export async function listReviews(repo, on) {
-  const r = await exec("sh", ["-c", 'cd "$1/.review" 2>/dev/null && ls -1t -- *.md 2>/dev/null', "sh", repo], { on });
+// The review files in dir's .review/, most recently changed first.
+export async function listReviews(dir, on) {
+  const r = await exec("sh", ["-c", 'cd "$1/.review" 2>/dev/null && ls -1t -- *.md 2>/dev/null', "sh", dir], { on });
   return r.stdout.split("\n").filter((f) => f && f !== INSTRUCTIONS);
 }
 
@@ -110,6 +112,7 @@ function parse(raw) {
   const kind = field("kind") === "hint" ? "hint" : "note";
   return {
     raw, path: h[1], from, to: h[3] ? +h[3] : from,
+    project: field("project"), // null: the first project's
     side: from === null ? null : field("side") === "old" ? 0 : 1,
     kind,
     status: field("status") ?? (kind === "hint" ? "open" : "note"),
@@ -121,12 +124,46 @@ function parse(raw) {
   };
 }
 
-// Notes and the header's `- key: value` fields.
+// Notes, the header's `- key: value` fields and its projects.
 export function parseReview(text) {
   const { head, sections } = split(text ?? "");
   const fields = {};
   for (const m of head.matchAll(/^- ([\w-]+):[ \t]*(.*)$/gm)) fields[m[1]] = m[2].trim();
-  return { fields, notes: sections.map(parse).filter(Boolean) };
+  return { fields, projects: parseProjects(head), notes: sections.map(parse).filter(Boolean) };
+}
+
+const basename = (path) => path.replace(/\/+$/, "").split("/").pop();
+// "main @ a1b2c3d" → "main".
+const refOf = (value) => (value ?? "").split(" @ ")[0].trim() || null;
+
+// One repo: the header's `- repo:` and its neighbours at the top level, or
+// several, each `- project: <name>` with its lines indented below it.
+function parseProjects(head) {
+  const blocks = [], top = {};
+  let block = null;
+  for (const line of head.split("\n")) {
+    const named = line.match(/^- project:[ \t]*(\S+)/);
+    if (named) { block = { name: named[1], fields: {} }; blocks.push(block); continue; }
+    const inner = line.match(/^[ \t]+- ([\w-]+):[ \t]*(.*)$/);
+    if (inner && block) { block.fields[inner[1]] = inner[2].trim(); continue; }
+    const outer = line.match(/^- ([\w-]+):[ \t]*(.*)$/);
+    if (outer) { block = null; top[outer[1]] = outer[2].trim(); }
+  }
+  const project = (name, f) => {
+    if (!f.repo) return null;
+    const local = f.mode === "local";
+    return { name, repo: f.repo, mode: local ? "local" : "branches", base: local ? "HEAD" : refOf(f.base), head: local ? null : refOf(f.head), request: f.request || null };
+  };
+  const list = blocks.length ? blocks.map((b) => project(b.name, b.fields)) : [top.repo ? project(basename(top.repo), top) : null];
+  return list.filter(Boolean);
+}
+
+// A name for a project that no other in `projects` has: the repo's folder name.
+export function projectName(repo, projects) {
+  const taken = new Set(projects.map((p) => p.name)), base = basename(repo).replace(/\s+/g, "-") || "repo";
+  let name = base;
+  for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
+  return name;
 }
 
 // A note line starting with "## " would start a new section: escape it.
@@ -140,11 +177,14 @@ function fenced(code, lang) {
 }
 
 // from === null: a note on the whole file, without side and code.
-function section({ path, side, from, to, code, note }) {
-  if (from === null) return ["---", "", `## ${path}`, "- status: note", "", `**Note:** ${escape(note)}`, ""].join("\n");
+// project: set in a review of several repos.
+function section({ path, side, from, to, code, note, project }) {
+  const owner = project ? [`- project: ${project}`] : [];
+  if (from === null) return ["---", "", `## ${path}`, ...owner, "- status: note", "", `**Note:** ${escape(note)}`, ""].join("\n");
   return [
     "---", "",
     `## ${path}:${from}${to > from ? `-${to}` : ""}`,
+    ...owner,
     `- side: ${side === 0 ? "old" : "new"}`,
     "- status: note", "",
     fenced(code, fenceLanguage(path)), "",
@@ -152,34 +192,49 @@ function section({ path, side, from, to, code, note }) {
   ].join("\n");
 }
 
-async function short(review, ref) {
-  const r = await git(review.repo, ["rev-parse", "--short", ref], review.machine);
+async function short(on, repo, ref) {
+  const r = await git(repo, ["rev-parse", "--short", ref], on);
   return r.ok ? r.out : "none";
 }
 
-async function header(review) {
-  const local = review.mode === "local";
-  const base = local ? "HEAD" : review.base;
+// A project's header lines, as of now.
+async function projectLines(on, p) {
+  const local = p.mode === "local";
+  const base = local ? "HEAD" : p.base;
   return [
-    `# Review: ${local ? "local changes" : `${review.head} → ${review.base}`}`, "",
-    POINTER, "",
     `- mode: ${local ? "local" : "branches"}`,
-    `- base: ${base} @ ${await short(review, base)}`,
-    `- head: ${local ? "working tree" : `${review.head} @ ${await short(review, review.head)}`}`,
-    `- repo: ${review.repo}`,
-    ...(review.request ? [`- request: ${review.request}`] : []), "",
+    `- base: ${base} @ ${await short(on, p.repo, base)}`,
+    `- head: ${local ? "working tree" : `${p.head} @ ${await short(on, p.repo, p.head)}`}`,
+    `- repo: ${p.repo}`,
+    ...(p.request ? [`- request: ${p.request}`] : []),
+  ];
+}
+
+const nested = (name, lines) => [`- project: ${name}`, ...lines.map((l) => `  ${l}`)];
+const titleOf = (p) => p.mode === "local" ? "local changes" : `${p.head} → ${p.base}`;
+
+// lines: projectLines() of each project.
+function header(projects, lines) {
+  const one = projects.length === 1;
+  return [
+    `# Review: ${one ? titleOf(projects[0]) : projects.map((p) => p.name).join(", ")}`, "",
+    POINTER, "",
+    ...(one ? lines[0] : projects.flatMap((p, i) => nested(p.name, lines[i]))), "",
   ].join("\n");
 }
+
+const headerOf = async (review) => header(review.projects, await Promise.all(review.projects.map((p) => projectLines(review.machine, p))));
 
 export async function readReview(review) {
   return readTextFile(reviewPath(review), { on: review.machine });
 }
 
 // `.review/` stays out of git: the repo's own exclude file, never .gitignore.
+// Outside git (dir may be any folder) there is nothing to exclude it from.
 async function exclude(review) {
-  const r = await git(review.repo, ["rev-parse", "--git-path", "info/exclude"], review.machine);
+  const r = await git(review.dir, ["rev-parse", "--git-path", "info/exclude"], review.machine);
   if (!r.ok) return;
-  const file = r.out.startsWith("/") ? r.out : `${review.repo}/${r.out}`;
+  const file = r.out.startsWith("/") ? r.out : `${review.dir}/${r.out}`;
   const text = (await readTextFile(file, { on: review.machine })) ?? "";
   if (text.split("\n").some((l) => [".review", ".review/", "/.review", "/.review/"].includes(l.trim()))) return;
   await exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && { [ ! -s "$1" ] || [ -z "$(tail -c1 "$1")" ] || echo >> "$1"; } && echo ".review/" >> "$1"', "sh", file],
@@ -228,29 +283,58 @@ function withPointer(text) {
 export async function prepareReview(review) {
   const text = await readTextFile(`${appHome()}/mods/review/instructions.md`);
   if (text === null) throw new Error("The mod's instructions.md is missing.");
-  const path = `${review.repo}/.review/${INSTRUCTIONS}`;
+  const path = `${review.dir}/.review/${INSTRUCTIONS}`;
   if ((await readTextFile(path, { on: review.machine })) !== text) {
     await exclude(review);
     await write(review.machine, path, text);
   }
-  const head = await header(review);
-  await update(review, (current) => current === null ? head : withRequest(withPointer(current), review.request));
+  const lines = await Promise.all(review.projects.map((p) => projectLines(review.machine, p)));
+  await update(review, (current) => current === null ? header(review.projects, lines) : withProjects(withPointer(current), review.projects, lines));
 }
 
-// Sets the header's `- request:` line (a request given when starting a review).
-function withRequest(text, request) {
-  if (!request) return text;
+// Adds the projects the header lacks (one repo's top-level lines move under
+// `- project:` once there are two) and sets the requests given when starting.
+function withProjects(text, projects, lines) {
   const { head, sections } = split(text);
-  const line = `- request: ${request}`;
-  const next = /^- request:.*$/m.test(head) ? head.replace(/^- request:.*$/m, line)
-    : /^- repo:.*$/m.test(head) ? head.replace(/^(- repo:.*)$/m, `$1\n${line}`)
-    : `${head.replace(/\n*$/, "\n")}${line}\n`;
-  return [next, ...sections].join("\n");
+  const known = parseProjects(head);
+  const missing = projects.map((p, i) => [p, lines[i]]).filter(([p]) => !known.some((k) => k.repo === p.repo));
+  let rows = head.replace(/\n*$/, "").split("\n");
+  const flat = !rows.some((l) => /^- project:/.test(l));
+  if (missing.length && known.length === 1 && flat) {
+    const own = (l) => /^- (mode|base|head|repo|request):/.test(l);
+    const at = rows.findIndex(own);
+    const moved = rows.filter(own);
+    rows = rows.filter((l) => !own(l));
+    rows.splice(at, 0, ...nested(known[0].name, moved));
+  }
+  for (const [p, l] of missing) {
+    if (!known.length && missing.length === 1 && flat) rows.push(...l);
+    else rows.push(...nested(p.name, l));
+  }
+  for (const p of projects) if (p.request && !missing.some(([m]) => m === p)) rows = withRequest(rows, known.find((k) => k.repo === p.repo), p.request);
+  return [`${rows.join("\n")}\n`, ...sections].join("\n");
 }
 
-// note: { path, side, from, to, code (text), note }.
+// Sets `- request:` of one project: in its block, else at the top level.
+function withRequest(rows, project, request) {
+  let from = 0, to = rows.length, indent = "";
+  const block = project ? rows.findIndex((l) => l.match(/^- project:[ \t]*(\S+)/)?.[1] === project.name) : -1;
+  if (block >= 0) {
+    from = block + 1; indent = "  ";
+    to = rows.findIndex((l, i) => i >= from && !/^[ \t]+\S/.test(l));
+    if (to < 0) to = rows.length;
+  }
+  const line = `${indent}- request: ${request}`, own = (re) => rows.findIndex((l, i) => i >= from && i < to && re.test(l));
+  const at = own(/^[ \t]*- request:/), repo = own(/^[ \t]*- repo:/);
+  const next = [...rows];
+  if (at >= 0) next[at] = line;
+  else next.splice(repo >= 0 ? repo + 1 : to, 0, line);
+  return next;
+}
+
+// note: { path, side, from, to, code (text), note, project }.
 export async function addNote(review, note) {
-  const head = await header(review);
+  const head = await headerOf(review);
   await update(review, (text) => {
     const base = text === null ? head : withPointer(text);
     return `${base.replace(/\n*$/, "\n")}\n${section(note)}`;
@@ -264,7 +348,7 @@ function locate(sections, old) {
   if (same >= 0) return same;
   return sections.findIndex((s) => {
     const p = parse(s);
-    return p && p.path === old.path && p.from === old.from && p.to === old.to && p.side === old.side && p.code.join("\n") === old.code.join("\n");
+    return p && p.path === old.path && p.project === old.project && p.from === old.from && p.to === old.to && p.side === old.side && p.code.join("\n") === old.code.join("\n");
   });
 }
 

@@ -28,17 +28,26 @@ syntax colours.
 ## Use
 
 1. Command palette → **Start review**.
-2. Pick **Local changes** (HEAD ↔ working tree) or **Branches** (what B adds
-   since it branched off A). Optionally pick:
+2. Pick the **Repository**: the one you're in (`.`), or another folder
+   (`../web`, an absolute path). Then **Local changes** (HEAD ↔ working
+   tree) or **Branches** (what B adds since it branched off A). Optionally
+   pick:
    - a worktree, when the repo has several;
+   - more repos with *+ Add another repository*, for a change that spans
+     several;
+   - where the review file goes, when the repo isn't the one you started in:
+     the start folder or the repo;
    - an existing review file to continue;
    - the MR/PR reference.
 3. Open it in **This tab** (your focused terminal moves below the review) or
-   in a **New tab** (a plain shell in the repo folder). Start your agent there
-   yourself.
+   in a **New tab** (a plain shell in the folder you started in). Start your
+   agent there yourself.
 
 In the review pane:
 
+- **Projects:** the switcher above the file tree shows one repo of the review
+  at a time. Its list switches and has *+ Add repository*. The notes list
+  covers all repos, grouped by repo.
 - **Files:** the tree on the left with change kind, `+/−` counts and note
   dots. A filter field sits above it.
 - **Diff:** old and new side by side, syntax-highlighted. *File* shows the
@@ -82,7 +91,7 @@ can:
 ### Working with the agent
 
 When a review opens, the mod copies the format description to
-`.review/herdr-review-mod-instructions.md` in the reviewed repo. The review
+`.review/herdr-review-mod-instructions.md` next to the review file. The review
 file's header points there. So *Review file → chat* plus a sentence like
 "draft comments for my notes" is enough for an agent to find its way.
 

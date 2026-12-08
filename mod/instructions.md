@@ -21,12 +21,15 @@ This file is written by the mod and replaced when the mod changes; don't edit it
   is another worktree (e.g. `.claude/worktrees/<name>/`), they start with
   that folder; `- repo:` in the review file names the reviewed worktree, and
   git commands such as `git show` run there with the path inside it.
+- In a review of several repos (see Projects), a path starts with its repo's
+  folder as seen from the chat's folder (relative, else absolute).
 - Line numbers are those of the given side when the reference was made.
   If they no longer match, find the lines by the pasted code.
 
 ## Review file
 
-`.review/<branch>-<review>-<version>.md`, e.g. `feature-login-01-02.md`: a
+`.review/<branch>-<review>-<version>.md`, e.g. `feature-login-01-02.md`, in
+the reviewed repo or in the folder the review was started from: a
 review can have several versions (one per step, e.g. after you implemented
 the reviewed changes). The reviewer tells you which file is current; earlier
 versions of the same review are useful history. The mod shows changes to the
@@ -71,12 +74,40 @@ file right away; the reviewer sees what you write.
 - `request` (optional): the MR/PR (number or URL). Add or fix it when you learn
   it. Other `- key: value` lines may appear; keep them.
 - Context for a note: `git diff <base>...<head> -- <path>` (branches) or
-  `git diff HEAD -- <path>` (local).
+  `git diff HEAD -- <path>` (local), run in `repo`.
+
+### Projects
+
+A review can span several repos, e.g. a feature that touches more than one.
+Then the header has one `- project: <name>` per repo, with that repo's lines
+indented below it:
+
+```markdown
+- project: api
+  - mode: branches
+  - base: main @ a1b2c3d
+  - head: feature/login @ e4f5g6h
+  - repo: /path/to/api
+  - request: !123
+- project: web
+  - mode: local
+  - base: HEAD @ 9f8e7d6
+  - head: working tree
+  - repo: /path/to/web
+```
+
+- Each note and hint names its repo with `- project: <name>` under its
+  heading; paths are relative to that repo. A section without it belongs to
+  the first project.
+- Each project has its own `request`: post a note's Comment on its project's
+  MR/PR. A `(review)` note is about its project's MR/PR as a whole.
+- Write new hints with `- project:` when the header lists projects.
 
 ### Notes
 
 Each note is one `##` section, preceded by a `---` line:
 
+- `- project:` (several repos only): the repo the note is about.
 - Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
   given side at the time of writing. If they no longer match, locate the note
   by its code excerpt.

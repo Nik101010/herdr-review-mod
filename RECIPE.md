@@ -4,7 +4,8 @@ A tab for reviewing a code change with an agent. On top, one mod pane holds
 the changed files and a side-by-side diff with syntax colours. Below it is the
 agent's terminal (Claude, another agent or a plain shell). Line references are
 pasted into that chat. The reviewer's notes go to a Markdown file in
-`.review/`, which the agent turns into comments and posts.
+`.review/`, which the agent turns into comments and posts. One review can
+span several repos, shown one at a time.
 
 ![Review](preview.png)
 
@@ -13,15 +14,24 @@ pasted into that chat. The reviewer's notes go to a Markdown file in
 **Start dialog** (palette entry *Start review*). An overlay dialog, 480×640,
 on `t.popover`, 13px text, 16px padding. From top to bottom:
 
-- Title *Start review of `<repo>`*.
+- Title *Start review*.
+- The repos added so far (only after *+ Add another repository*), one row
+  each, `name · head → base` with ✕.
+- *Repository · `<top folder>`*: a folder relative to the start folder
+  (`.`, `api`, `../web`), absolute or `~/…`. Suggests `.` and the git repos
+  among the start folder's subfolders and siblings.
 - *Worktree* field, only when the repo has more than one. The main worktree is
   labelled `main`, the others by their path relative to it.
 - A two-way choice *Local changes | Branches*, with one muted line explaining
   it.
 - *Base (A)* and *Head (B)* fields with branch suggestions (only for
   Branches).
-- *Review file · empty: new `<name>`*, suggesting the files in `.review/`.
 - *Request (MR/PR)*.
+- A muted *+ Add another repository* link.
+- *Review file in: Start folder · `<name>` | Repository · `<name>`*, with
+  the `.review/` path in dim text, only when the first repo isn't the start
+  folder's repository.
+- *Review file · empty: new `<name>`*, suggesting the files in `.review/`.
 - *Open in*: *This tab | New tab*, with one dim line about what happens.
 - An error line in `t.blocked`.
 - Bottom right: *esc cancel* and a solid *Start review* button.
@@ -51,7 +61,11 @@ field that holds exactly one option lists all the others.
    `⌃`). The diff toolbar has the same toggle.
 2. **Body**, a row:
    - **File list**, 12% of the width, on `t.surface`:
-     - a 30px filter field on top;
+     - a 30px project switcher on top: the shown project's name, semibold,
+       `n/m` and ▾. Its list (absolute, under it) has a row per project and
+       *+ Add repository*, which shows the start dialog's repo form over the
+       pane;
+     - a 30px filter field;
      - a folder tree with 22px rows at 12px. Folders have ▾/▸. Files show
        a kind letter (A/U `ansi2`, M/T `ansi3`, D `ansi1`), the name, one
        `● n` per note status and one for open hints, then `+n` and `−n`;
@@ -101,7 +115,7 @@ field that holds exactly one option lists all the others.
 - *This tab* is the default when the focused terminal is its tab's only pane.
   It needs a focused terminal: the review splits that pane and swaps itself
   on top, and the tab keeps its name.
-- *New tab* starts a plain shell, no agent, in the dialog's repo folder,
+- *New tab* starts a plain shell, no agent, in the start folder,
   even when another worktree is reviewed: agents resume sessions per folder.
   The tab is named `review: <head> → <base>` or `review: local`.
 - An empty file field starts `<branch>-NN-01.md` with the next review number.
@@ -193,10 +207,13 @@ current SHAs and the previous request.
   in a loop.
 - `main.js`: with `props().review` it renders the pane, otherwise the start
   dialog.
-- Pane props: `{ review: { mode, base, head, repo, machine, file, request },
-  tab, terminal, opened }`. Copies of a mod share one `localStorage`, so
-  the pane prefixes its keys (`file`, `request`, `sized`, `hidden`) with
-  `opened`.
+- Pane props: `{ review: { dir, machine, file, projects: [{ name, repo,
+  mode, base, head, request }] }, tab, terminal, opened }`. Copies of a mod
+  share one `localStorage`, so the pane prefixes its keys (`file`,
+  `request`, `sized`, `hidden`, `project`) with `opened`.
+- The review file's header is the list of projects: one repo as top-level
+  `- repo:` lines, several as `- project: <name>` blocks. Notes of a
+  several-repo review carry `- project:`.
 - Commands:
   - The dialog runs `tab.new`, `pane.split {mod: "review", props}` and
     `pane.swap {target}` through `exec("herdr-app", ["do", …])`, because
@@ -216,9 +233,9 @@ current SHAs and the previous request.
     The theme is Monokai Extended in dark mode and GitHub in light mode. The
     ANSI output is parsed into spans.
 - Files:
-  - the review file `<repo>/.review/<name>.md`;
+  - the review file `<dir>/.review/<name>.md` (the repo or the start folder);
   - `mod/instructions.md`, copied to
-    `<repo>/.review/herdr-review-mod-instructions.md` on open;
+    `<dir>/.review/herdr-review-mod-instructions.md` on open;
   - temporary files for bat in `<appHome>/.review-tmp/`.
 - gpui-base: `v_virtual_list`, `VirtualListScrollHandle`, `Scrollbar`,
   `Input`, `Textarea`.
@@ -282,5 +299,10 @@ current SHAs and the previous request.
 - With `"mod:review": {"d": "review.next_change", "n": "review.add_note"}`
   in keys.json, clicking a line and pressing `d` jumps to the next change.
   `n` opens the editor, and typing `d` and `n` in it inserts the letters.
+- Started from a folder holding two repos, with *+ Add another repository*,
+  the review file lands in that folder's `.review/` with two `- project:`
+  blocks. The switcher shows the second repo's files; a note there gets
+  `- project:`, and picking it in the notes list from the first repo
+  switches back to it.
 - In a narrow pane, `⋯` wraps the header and toolbar so every button is
   reachable.

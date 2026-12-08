@@ -39,17 +39,35 @@ Two-dot (`A..B`) is not offered in v1.
 
 - Palette entry **Start review** (declared in `mod.json` `palette`).
 - Opens a dialog: choose *Local* or *Branches* (pick base A and head B).
-  The repo is the active space's (focused pane's cwd, as the shipped mods do);
-  the space may be on another machine (`exec(..., { on: space.machine })`).
+  The space may be on another machine (`exec(..., { on: space.machine })`).
+- **Start folder:** the focused pane's cwd (as the shipped mods do), or its
+  repo's top folder when it's in git. It needn't be a repo, e.g. a folder
+  holding the repos of a feature.
+- **Repository:** the repo to review, as a folder: relative to the start
+  folder, absolute, or `~/…`. Defaults to `.` when the start folder is a
+  repo; suggestions list `.`, the start folder's repos (`api`) and its
+  sibling repos (`../web`). The label shows the repo's top folder, or that
+  the folder isn't in git.
+- **Several repos** (a feature that spans repos): *+ Add another repository*
+  checks the form and moves its repo into a list above it (each with ✕);
+  the form is then free for the next one. *Start review* takes the list plus
+  the form when it names a repo. Each repo has its own worktree, mode,
+  branches and request. Its project name is its folder's name (`-2`, … when
+  taken).
+- **Review file in** (shown when the first repo is another repository than
+  the start folder's; worktrees of one repo count as the same):
+  *Start folder* (default) or *Repository*. Otherwise the file goes into the
+  reviewed worktree. The path of the `.review/` folder is shown below.
 - **Worktree** (shown when the repo has more than one): which worktree is
   reviewed. Defaults to the focused folder's; suggestions list the others by
   path relative to the main worktree (e.g. `.claude/worktrees/<name>`), the
   main one as `main`. Picking one makes its branch the default head and lists
   its `.review/`. The review's `repo` is the worktree's folder: local mode
-  compares its HEAD with its working tree, the review file is saved in it,
-  while *New tab* still starts the shell in the dialog's repo folder (agents
-  such as Claude keep sessions per folder, so resume keeps working). Useful when the chat runs in the main
-  worktree while the agent works in another one.
+  compares its HEAD with its working tree, the review file is saved in it
+  (unless it goes to the start folder), while *New tab* still starts the
+  shell in the start folder (agents such as Claude keep sessions per folder,
+  so resume keeps working). Useful when the chat runs in the main worktree
+  while the agent works in another one.
 - **Review file** (optional): the file the notes go to. Suggestions list the
   existing files in `.review/` (picking one continues it); left empty, a new
   file with the next number is started (see Review file → Naming).
@@ -62,16 +80,20 @@ Two-dot (`A..B`) is not offered in v1.
   - This tab: keep the tab's title, split the focused terminal's pane with the
     review mod, swap so the review is on top. The terminal (and whatever runs
     in it) becomes the chat area.
-  - New tab: `tab.new { space, folder: repo, name }` starts a **plain shell**
-    in the repo folder (no agent is started automatically), then split and
+  - New tab: `tab.new { space, folder: start folder, name }` starts a **plain
+    shell** there (no agent is started automatically), then split and
     swap the same way. `tab.new` reports no pane id; the dialog finds it via
     the terminal in `panes()`.
   - Commands go through `herdr-app do` (it prints ids; `run()` returns nothing).
-  - Review pane props: `{ review: { mode, base, head, repo, machine, file,
-    request }, tab, terminal, opened }`.
+  - Review pane props: `{ review: { dir, machine, file, projects: [{ name,
+    repo, mode, base, head, request }] }, tab, terminal, opened }`; `dir` is
+    the folder whose `.review/` holds the file. Panes from before projects
+    have `{ mode, base, head, repo, machine, file, request }`: one project,
+    `dir` = `repo`.
   - The review pane resizes the split once so the chat gets the default
     height (see Sizes). Verified working.
-- Tab name: `review: <head> → <base>` or `review: local`.
+- Tab name: `review: <head> → <base>` or `review: local`; with several repos
+  `review: <name>, <name>`.
 - Paths sent to the chat are relative to the chat terminal's folder: when
   that is outside the reviewed worktree (e.g. the main worktree), they start
   with the worktree's relative path, else its absolute path.
@@ -116,6 +138,31 @@ Two-dot (`A..B`) is not offered in v1.
   pane. Herdr shrinks a pane down to its header (verified, fine); zoom hides it fully.
 - Drags use `on_window_mouse_move` / `on_window_mouse_up` so they keep
   tracking outside the handle.
+
+## Projects
+
+A review of several repos shows one at a time in the same pane, with one
+review file and one chat.
+
+- **Switcher** above the file filter: the shown project's name, `n/m` with
+  several. A click lists the projects (name, `head → base` or local changes,
+  count of visible notes and open hints) and *+ Add repository*.
+- Picking a project shows its files and diff; the header names it
+  (`api · feature/login → main`) with its request. The choice outlives
+  reloads.
+- *+ Add repository* opens the start dialog's repo form over the pane
+  (repository, worktree, mode, branches, request; *Add repository*,
+  *Cancel*, Esc). The repo is added to the review file's header and shown.
+  Its fields get typed keys like the pane's own (see Keys).
+- The review file's header is the list of projects: a pane opened on a file
+  that lists more repos than it was started with shows them all.
+- The file list, the diff, *File notes* and *Notes ↑↓* show the shown
+  project's notes; the header counts and the notes list cover all. The
+  notes list groups notes by project; a note of another project opens after
+  switching to it (a review note there switches and keeps the list open).
+  *Whole review* holds the shown project's review notes.
+- Refreshes watch the shown repo and the `.review/` folder (when it's
+  outside that repo).
 
 ## File list
 
@@ -287,7 +334,8 @@ terminal), whatever runs there.
 
 ## Review file
 
-Location: `<repo>/.review/<name>.md`.
+Location: `<dir>/.review/<name>.md`: the reviewed worktree, or the start
+folder (see Starting a review).
 
 ### Naming
 
@@ -309,7 +357,8 @@ Location: `<repo>/.review/<name>.md`.
   next version becomes `local-01-01.md` etc.
 - Created (header only) when the review pane opens; notes are added later.
 - Before the first write the mod adds `.review/` to `.git/info/exclude` if
-  missing. It never touches `.gitignore`.
+  missing (nothing when the folder isn't in git). It never touches `.gitignore`.
+- The name comes from the first repo's head branch.
 
 ### Format
 
@@ -351,10 +400,18 @@ Header:
 - `request` (optional): MR/PR number or URL; from the start dialog or the agent
 - Further `- key: value` lines may be added (by the agent or later versions);
   everyone keeps them.
+- Several repos: one `- project: <name>` per repo, its lines (mode, base,
+  head, repo, request) indented below it. Title `# Review: <name>, <name>`.
+  Adding a second repo to a one-repo file moves the top-level lines under
+  `- project: <name>`; other lines stay. Reading a file without `- project:`
+  gives one project named after its repo's folder.
 
 Each note is one `##` section, separated by `---`:
 - Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
   given side at the time of writing.
+- `- project: <name>` under the heading: written by the mod for every new
+  note while the header lists several repos. Without it a note belongs to
+  the first project (so one-repo files need none).
 - File notes (on the whole file): heading `<path>` only, no `side`, no code
   block.
 - `side`: `new` | `old`.
@@ -406,7 +463,7 @@ agent harness should work. The instructions live in the mod (`mod/instructions.m
 and change together with it.
 
 - When a review pane opens, the mod copies them to
-  `<repo>/.review/herdr-review-mod-instructions.md` (on the repo's machine),
+  `<dir>/.review/herdr-review-mod-instructions.md` (on the repo's machine),
   replacing an outdated copy, and creates the review file with its header if
   it doesn't exist yet.
 - The review file's header points to them: *"If you do not remember how to
