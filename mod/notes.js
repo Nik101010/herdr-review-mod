@@ -41,16 +41,19 @@ export function nextReview(prefix, files) {
   return `${prefix}-${pad(max + 1)}-01.md`;
 }
 
-// The next version of the review `file` belongs to.
+// The next version of the review `file` belongs to. The version is the last
+// number: the mod's `<branch>-<review>-<version>.md` and an agent's
+// `<name>-<version>.md` alike.
+const VERSIONED = /^(.*)-(\d{2,})\.md$/;
 export function nextVersion(file, files) {
-  const m = file.match(NAMED);
-  if (!m) return nextReview(file.replace(/\.md$/, ""), files);
-  let max = +m[3];
+  const m = file.match(VERSIONED);
+  if (!m) return `${file.replace(/\.md$/, "")}-02.md`;
+  let max = +m[2];
   for (const f of files) {
-    const o = f.match(NAMED);
-    if (o && o[1] === m[1] && +o[2] === +m[2]) max = Math.max(max, +o[3]);
+    const o = f.match(VERSIONED);
+    if (o && o[1] === m[1]) max = Math.max(max, +o[2]);
   }
-  return `${m[1]}-${m[2]}-${pad(max + 1)}.md`;
+  return `${m[1]}-${pad(max + 1)}.md`;
 }
 
 // A typed name → a file name in .review/, or an error message.

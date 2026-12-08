@@ -28,12 +28,18 @@ This file is written by the mod and replaced when the mod changes; don't edit it
 
 ## Review file
 
-`.review/<branch>-<review>-<version>.md`, e.g. `feature-login-01-02.md`, in
-the reviewed repo or in the folder the review was started from: a
-review can have several versions (one per step, e.g. after you implemented
-the reviewed changes). The reviewer tells you which file is current; earlier
-versions of the same review are useful history. The mod shows changes to the
-file right away; the reviewer sees what you write.
+`.review/<name>-<version>.md`, in the reviewed repo or in the folder the
+review was started from. A review can have several versions (one per step,
+e.g. after you implemented the reviewed changes): same name, the two-digit
+version counted up (`-01`, `-02`, …). The reviewer tells you which file is
+current; earlier versions of the same review are useful history. The mod
+shows changes to the file right away; the reviewer sees what you write.
+
+- Files the mod creates are named after the branch with a review number,
+  e.g. `feature-login-01-02.md` (name `feature-login-01`, version `02`).
+- When you create a review file, choose a name that says what the review is
+  about, e.g. `login-rate-limit-01.md`: lower case, words joined by `-`,
+  always with the version, and not the name of another review in that folder.
 
 ````markdown
 # Review: feature/login → main
@@ -161,8 +167,8 @@ never posted.
   (the reviewer disagrees). Write new hints as `open`; don't change the status
   of existing ones unless asked.
 - Preparing a review before the reviewer opens it: create the review file
-  yourself with the header described above (`<branch>-<NN>-01.md`, the next
-  free review number) and add hints; the reviewer picks that file when
+  yourself with the header described above (a name of your choice, version
+  `01`) and add hints; the reviewer picks that file when
   starting the review, or you open it (see Opening the review). If a review
   file is already current, add hints to it. If the reviewer pasted these
   instructions into the chat and `.review/herdr-review-mod-instructions.md`

@@ -198,8 +198,9 @@ done/dismissed hints. *Save as default* stores the current choice with
 (`null`), and *Reset* puts the pane back on the default. A pane's own choice
 lives in its `localStorage`.
 
-**New version** starts `<branch>-NN-<v+1>.md` in the same pane, with the
-current SHAs and the previous request.
+**New version** starts the same name with the next version in the same
+pane (the version is the last two-digit number, so `<branch>-NN-<v+1>.md` or
+an agent's `<name>-<v+1>.md`), with the current SHAs and the previous request.
 
 ## Built from
 

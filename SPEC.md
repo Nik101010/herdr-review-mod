@@ -401,15 +401,18 @@ folder (see Starting a review).
   detached), `/` replaced by `-`.
 - A new review (start dialog, file left empty) takes the next `<review>`
   number with version `01`.
-- **New version** in the review pane starts `<review>` + next `<version>` in
-  the same pane, e.g. after the agent implemented the reviewed step
+- Agents name the files they create themselves (`<name>-<version>.md`, e.g.
+  `login-rate-limit-01.md`; the instructions ask for a descriptive name).
+  The version is always the last two-digit number.
+- **New version** in the review pane starts the same name with the next
+  version (the highest in `.review/` + 1) in the same pane, e.g. after the agent implemented the reviewed step
   (mostly local mode). The pane then shows and sends the new file.
 - The pane header shows the current file: *Review file: feature-login-01-02.md
   → chat*, next to *New version*. The pane remembers a switched file across
   reloads. A new version's header takes the current base/head SHAs and the
   previous version's `request`.
 - Reviews from before named files keep `local.md` / `<head>..<base>.md`; their
-  next version becomes `local-01-01.md` etc.
+  next version becomes `local-02.md` etc.
 - Created (header only) when the review pane opens; notes are added later.
 - Before the first write the mod adds `.review/` to `.git/info/exclude` if
   missing (nothing when the folder isn't in git). It never touches `.gitignore`.
