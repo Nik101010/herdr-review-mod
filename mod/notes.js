@@ -158,8 +158,8 @@ function parseProjects(head) {
     const local = f.mode === "local";
     return {
       name, repo: f.repo, mode: local ? "local" : "branches", base: local ? "HEAD" : refOf(f.base), head: local ? null : refOf(f.head), request: f.request || null,
-      // Where the branches were when the review started: used when one is gone since.
-      at: local ? null : { base: shaOf(f.base), head: shaOf(f.head) },
+      // Where the branches (local: HEAD) were when the review started: used when one is gone since.
+      at: { base: shaOf(f.base), head: local ? null : shaOf(f.head) },
     };
   };
   const list = blocks.length ? blocks.map((b) => project(b.name, b.fields)) : [top.repo ? project(basename(top.repo), top) : null];

@@ -86,7 +86,11 @@ In the review pane:
     By default only `note`, `drafted` and open hints show. *Save as default*
     makes your choice the default for new reviews. *Reset* goes back to the
     default, *Reset default* back to the built-in one.
-  - *Review file → chat* pastes the review file's path into the chat.
+  - The review file's name shows what the review compares, per repo:
+    branches, tags or commits (or local changes against HEAD), where they
+    are now, whether they moved since the review started, the merge base and
+    what of the base isn't in the diff. *Path → chat* there pastes the review
+    file's path into the chat.
   - *New version* starts the next version of the review file.
 
 ### Notes, statuses and hints
@@ -110,7 +114,7 @@ can:
 
 When a review opens, the mod copies the format description to
 `.review/herdr-review-mod-instructions.md` next to the review file. The review
-file's header points there. So *Review file → chat* plus a sentence like
+file's header points there. So *Path → chat* (under the review file's name) plus a sentence like
 "draft comments for my notes" is enough for an agent to find its way.
 
 An agent that is to prepare or open reviews itself needs the format first,

@@ -384,8 +384,15 @@ terminal), whatever runs there.
   *Reset* puts the pane back on the default; *Reset default*, shown while a
   saved default differs from the built-in one, restores the built-in one.
   A pane's own changes are kept for that pane, across reloads.
-- *Review file → chat* in the header pastes the review file's path into the
-  chat.
+- The review file's name in the header opens its **info popup** (`info.js`;
+  git is asked afresh on every opening): the file's folder with *Path → chat*
+  (the review file's path into the chat; key `r` does the same), then per
+  project what is compared: the kinds (`Branch ↔ branch`, `Commit ↔ tag`,
+  …; a gone branch counts as a commit) or *Local changes* (working tree ↔
+  HEAD); head and base with ref, kind, short SHA, subject and age; a warning
+  when a ref moved since the header recorded it (with the commits since) or is
+  gone (compared at the recorded commit); the merge base, and how many base
+  commits since it aren't in the diff; `request` and repo.
 - The mod re-reads the review file when it changes, so edits made by the agent
   (status, Comment, edited Note) show up. Writes re-read first and retry if the
   file changed meanwhile.
@@ -410,8 +417,8 @@ folder (see Starting a review).
 - **New version** in the review pane starts the same name with the next
   version (the highest in `.review/` + 1) in the same pane, e.g. after the agent implemented the reviewed step
   (mostly local mode). The pane then shows and sends the new file.
-- The pane header shows the current file: *Review file: feature-login-01-02.md
-  → chat*, next to *New version*. The pane remembers a switched file across
+- The pane header shows the current file's name (opening the info popup),
+  next to *New version*. The pane remembers a switched file across
   reloads. A new version's header takes the current base/head SHAs and the
   previous version's `request`.
 - Reviews from before named files keep `local.md` / `<head>..<base>.md`; their

@@ -7,6 +7,7 @@ import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
 import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE } from "./notes.js";
 import StartDialog from "./start.js";
+import { compared, kinds } from "./info.js";
 import { typeKey } from "./keys.js";
 
 // Share of the tab the chat terminal gets when a review opens.
@@ -116,6 +117,8 @@ export default class ReviewPane {
     this.notesOpen = false; // the list of all notes, under the header
     this.filterOpen = false; // the status filter, under the header
     this.projectsOpen = false; // the project switcher's list
+    this.infoOpen = false; // what the review compares, under the review file's name
+    this.info = null; // { [project]: compared() } while infoOpen; null: loading
     this.adder = null; // the form that adds a repo (a StartDialog)
     this.watches = {}; // what follow() watches: { key: { folder, promise } }
     // filterKey()s whose notes the list and the diff leave out: this pane's choice, else the default.
@@ -242,6 +245,7 @@ export default class ReviewPane {
     else if (this.editor) this.closeEditor();
     else if (this.notesOpen) this.notesOpen = false;
     else if (this.filterOpen) this.filterOpen = false;
+    else if (this.infoOpen) this.infoOpen = false;
     else if (this.typing) this.typing = null;
     else if (this.fileNotes) this.fileNotes = false;
     else this.sel = null;
@@ -1319,7 +1323,7 @@ export default class ReviewPane {
       .on_click((_e, cx) => {
         // The press that closed the list (outside it) shouldn't reopen it.
         if (!this.notesOpen && Date.now() - (this.notesClosedAt ?? 0) < 300) return;
-        this.notesOpen = !this.notesOpen; this.filterOpen = false; cx.notify();
+        this.notesOpen = !this.notesOpen; this.filterOpen = false; this.infoOpen = false; cx.notify();
       })
       .child(div().text_color(t.muted).child("Notes"))
       .children(parts)
@@ -1336,7 +1340,7 @@ export default class ReviewPane {
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
         if (!this.filterOpen && Date.now() - (this.filterClosedAt ?? 0) < 300) return;
-        this.filterOpen = !this.filterOpen; this.notesOpen = false; cx.notify();
+        this.filterOpen = !this.filterOpen; this.notesOpen = false; this.infoOpen = false; cx.notify();
       })
       .child(svg("mods/review/filter.svg").size(14).flex_none())
       .when(this.hidden.size > 0, (el) => el.child(`${this.hidden.size} hidden`));
@@ -1378,6 +1382,94 @@ export default class ReviewPane {
         .child(atDefault
           ? div().px(6).py(2).text_color(t.dim).child("Default")
           : quiet("filter-default", "Save as default", () => setShared("review.hidden", [...this.hidden]))));
+  }
+
+  // The review file's name; a click shows what the review compares.
+  infoButton(t) {
+    return h_flex().id("review-file").flex_none().gap(4).px(8).py(2).rounded(5).items_center().cursor_pointer()
+      .text_color(t.muted)
+      .when(this.infoOpen, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (!this.infoOpen && Date.now() - (this.infoClosedAt ?? 0) < 300) return;
+        if (this.infoOpen) this.infoOpen = false;
+        else this.openInfo(cx);
+        cx.notify();
+      })
+      .child(reviewFile(this.review))
+      .child(div().text_color(t.dim).child("▾"));
+  }
+
+  // Asks git afresh on every opening: branches move while the review runs.
+  openInfo(cx) {
+    this.infoOpen = true; this.notesOpen = false; this.filterOpen = false;
+    this.info = null;
+    const seq = this.infoSeq = (this.infoSeq ?? 0) + 1;
+    cx.spawn(async (cx) => {
+      const info = {};
+      for (const p of this.projects) {
+        try { info[p.name] = await compared(p, this.machine); } catch (e) { info[p.name] = { error: String(e.message ?? e) }; }
+      }
+      if (seq === this.infoSeq) this.info = info;
+      cx.notify();
+    });
+  }
+
+  // Per project: what is compared with what, the refs now and at the start.
+  infoPopup(t, term) {
+    const { quiet } = this.controls(t);
+    const label = (text) => div().w(76).flex_none().text_color(t.dim).child(text);
+    const row = (...cells) => h_flex().gap(8).items_start().children(cells.filter(Boolean));
+    const warn = (text) => div().pl(84).text_color(t.ansi3).child(text);
+    // `main` · branch · a1b2c3d Subject · 2 days ago
+    const ref = (name, s) => row(label(name), v_flex().flex_1().min_w(0)
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_none().font_semibold().child(s.ref))
+        .child(div().flex_none().text_color(t.dim).child(s.kind === "HEAD" ? (s.branch ? `on ${s.branch}` : "detached") : s.gone ? "gone" : s.kind)))
+      .when(Boolean(s.sha), (el) => el.child(h_flex().gap(6).min_w(0)
+        .child(div().flex_none().text_color(t.accent).child(s.sha))
+        .child(div().min_w(0).truncate().text_color(t.muted).child(s.subject ?? ""))
+        .child(div().flex_none().text_color(t.dim).child(s.when ?? "")))));
+    const moved = (s, who) => s.gone ? `${s.ref} no longer exists: compared at ${s.used}, where it was when the review started.`
+      : s.moved === null ? null
+      : `${who} moved since the review started (at ${s.recorded} then${s.moved > 0 ? `, ${s.moved} commit${s.moved === 1 ? "" : "s"} since` : ""}).`;
+    const project = (p) => {
+      const c = this.info?.[p.name];
+      const box = v_flex().gap(4).px(12).py(8).border_t(1).border_color(t.border)
+        .when(this.projects.length > 1, (el) => el.child(h_flex().gap(6)
+          .child(div().font_semibold().text_color(p.name === this.current ? t.foreground : t.muted).child(p.name))
+          .when(p.name === this.current, (el) => el.child(div().text_color(t.dim).child("shown")))));
+      if (!c) return box.child(div().text_color(t.dim).child("Asking git…"));
+      if (c.error) return box.child(div().text_color(t.blocked).child(c.error));
+      if (c.local) return box
+        .child(div().text_color(t.muted).child("Local changes: the working tree ↔ HEAD — uncommitted changes, untracked files included."))
+        .child(ref("Base", c.base))
+        .when(c.base.moved !== null, (el) => el.child(warn(moved(c.base, "HEAD"))))
+        .child(row(label("Repo"), div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${p.repo}${this.machine ? ` · ${this.machine}` : ""}`)));
+      return box
+        .child(div().text_color(t.muted).child(`${kinds(c)}: what ${c.head.ref} adds since it branched off ${c.base.ref} (git diff base...head).`))
+        .child(ref("Head", c.head))
+        .when(Boolean(moved(c.head, c.head.ref)), (el) => el.child(warn(moved(c.head, c.head.ref))))
+        .child(ref("Base", c.base))
+        .when(Boolean(moved(c.base, c.base.ref)), (el) => el.child(warn(moved(c.base, c.base.ref))))
+        .child(row(label("Merge base"), div().flex_1().min_w(0).text_color(t.muted)
+          .child(!c.mergeBase ? "none: the two share no history"
+            : c.ahead > 0 ? `${c.mergeBase} · ${c.base.ref} has ${c.ahead} commit${c.ahead === 1 ? "" : "s"} since, not in the diff`
+            : `${c.mergeBase} · = ${c.base.ref}`)))
+        .when(Boolean(p.request), (el) => el.child(row(label("Request"), div().text_color(t.muted).child(p.request))))
+        .child(row(label("Repo"), div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${p.repo}${this.machine ? ` · ${this.machine}` : ""}`)));
+    };
+    return v_flex().id("info-popup").absolute().top(this.headerHeight).right(10).w(Math.max(300, Math.min(560, this.width - 20)))
+      .max_h(Math.max(120, this.height * 0.7)).overflow_y_scroll().pt(8).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
+      .text_size(12)
+      .on_mouse_down_out((_e, cx) => { this.infoOpen = false; this.infoClosedAt = Date.now(); cx.notify(); })
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+      .child(h_flex().px(12).pb(8).gap(8).items_center()
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().font_semibold().truncate().child(reviewFile(this.review)))
+          .child(div().text_color(t.dim).truncate().child(`${this.dir}/.review${this.machine ? ` · ${this.machine}` : ""}`)))
+        .when(Boolean(term), (el) => el.child(quiet("info-chat", "Path → chat", (cx) => { this.infoOpen = false; this.sendReviewFile(cx); }))))
+      .children(this.projects.map(project));
   }
 
   // Every note of the review, in file-list order; a click opens it.
@@ -1463,10 +1555,7 @@ export default class ReviewPane {
           this.notesError && div().flex_none().max_w(400).text_color(t.blocked).truncate().child(this.notesError),
           this.diff?.plain && div().flex_none().text_color(t.blocked).child("No syntax colours: run scripts/fetch-bat.sh in the herdr-review repo"),
           div().flex_1(),
-          this.reviewText !== null && term && div().id("review-file").flex_none().px(8).py(2).rounded(5).cursor_pointer()
-            .text_color(t.muted).hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.sendReviewFile(cx))
-            .child(`Review file: ${reviewFile(this.review)} → chat`),
+          this.reviewText !== null && this.infoButton(t),
           div().id("new-version").flex_none().px(8).py(2).rounded(5).cursor_pointer()
             .text_color(t.muted).hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.newVersion(cx))
@@ -1493,6 +1582,7 @@ export default class ReviewPane {
         .child(this.diffView(t, size)))
       .when(this.notesOpen, (el) => el.child(this.notesPopup(t)))
       .when(this.filterOpen, (el) => el.child(this.filterPopup(t)))
+      .when(this.infoOpen, (el) => el.child(this.infoPopup(t, term)))
       .when(this.projectsOpen, (el) => el.child(this.projectsPopup(t)))
       .when(Boolean(this.adder), (el) => el.child(div().id("adder").absolute().top(this.headerHeight).left(10)
         .w(Math.max(320, Math.min(480, this.width - 20))).h(Math.max(240, Math.min(600, this.height - this.headerHeight - 10)))
