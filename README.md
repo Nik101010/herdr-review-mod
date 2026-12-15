@@ -31,6 +31,13 @@ or `herdr-app do layout.clone '{"name":"main","as":"main-mine"}'`); Herdr
 adds the mod to the clone's `link_handlers` itself. A clone isn't updated
 with Herdr's `main`; clone again to pick up its changes.
 
+A **Review** button beside *Files* and *Changes* opens Start review. The tab
+row can't take buttons from mods, so the button is a block of its own: in the
+clone, replace the `tabs` block (`"mod": "sheet-tabs"`, 46 px high) with a row
+of that block (`"size": {"weight": 1}`) and
+`{"id": "review-button", "type": "block", "content": {"mod": "review", "props": {"button": true}}, "size": {"px": 92}, "window_drag": true}`,
+the row taking the 46 px.
+
 ## Use
 
 1. Command palette → **Start review**.

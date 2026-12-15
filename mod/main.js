@@ -1,17 +1,20 @@
 // Review: opened from the palette it is the "Start review" dialog; inside a
-// review tab (props.review) it is the review pane. props.open names a review
+// review tab (props.review) it is the review pane; props.button is the tab
+// row's Review button (button.js). props.open names a review
 // file to restore (target.js; from the `open` script or a clicked link).
 import { View, div } from "gpui-kit";
 import { props, theme } from "herdr";
 import StartDialog from "./start.js";
 import ReviewPane from "./pane.js";
+import ReviewButton from "./button.js";
 import { parseTarget } from "./target.js";
 import { restoreReview } from "./notes.js";
 
 export default class Review extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    if (p.review) this.part = new ReviewPane(p, cx);
+    if (p.button) this.part = new ReviewButton();
+    else if (p.review) this.part = new ReviewPane(p, cx);
     else if (p.open) this.restore(p, cx);
     else this.part = new StartDialog(cx);
   }

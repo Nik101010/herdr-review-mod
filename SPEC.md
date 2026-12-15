@@ -207,6 +207,9 @@ invalid ones are ignored. The entry applies once per review, not on reloads.
   `"link_handlers": ["review"]` to it); shipped layouts open the file as usual. Relative paths and `~/` resolve against the
   terminal's folder on its machine. Review panes in that tab are closed,
   then the same split and swap; props add `machine`.
+- **Review button** (`button.js`, props `{ button: true }`): a block beside
+  the tab row in a personal layout (the shipped tab row draws only Files and
+  Changes); a click runs `mod.open` → Start review.
 - The pane (`main.js`) reads the header (`restoreReview`): every repo must be
   a git repo and its branches or their recorded commits must exist; else it
   shows why it can't open. Then it is a review pane with props `{ review,
