@@ -7,7 +7,8 @@ const decode = (v) => { try { return decodeURIComponent(v.replace(/\+/g, " ")); 
 
 // → { file, entry }: file as written (maybe relative), entry {} when only the file is named.
 export function parseTarget(text) {
-  const raw = String(text ?? "").trim().replace(/^file:\/\/[^/]*/, "");
+  // A link in a sentence takes punctuation with it: `….md.`, `…&line=42).`, a backtick in front.
+  const raw = String(text ?? "").trim().replace(/^[(<"'`]+/, "").replace(/^file:\/\/[^/]*/, "").replace(/[.,;:!?)\]}>"'`]+$/, "");
   const q = raw.indexOf("?");
   const file = decode(q < 0 ? raw : raw.slice(0, q));
   const params = {};

@@ -237,7 +237,8 @@ How:
   `~/.config/herdr-app/mods/review/open '<target>'`. It shows your terminal's
   tab.
 - Otherwise (e.g. a remote machine): write the target as a `file://` URL
-  with its absolute path, on a line of its own, e.g.
+  with its absolute path, on a line of its own with nothing after it (no
+  period, no bracket, no backticks), e.g.
   `file:///path/to/.review/feature-login-01-02.md?path=src/a.ts&line=42`;
   the reviewer opens it with a Cmd-click. (A plain path works only without
   `?…`.)
