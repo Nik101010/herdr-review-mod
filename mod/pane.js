@@ -1135,7 +1135,8 @@ export default class ReviewPane {
   }
 
   notePanel(t, size) {
-    const ed = this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
+    // A review note is written in the notes list, not here.
+    const ed = this.editor?.review ? null : this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
     const lines = this.sel && !forFile ? this.selectedLines() : [];
     // File notes sit over the wider side.
     const side = forFile ? (size.new >= size.old ? 1 : 0) : ed?.side ?? this.sel.side;
