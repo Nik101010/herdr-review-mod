@@ -132,10 +132,16 @@ Each note is one `##` section, preceded by a `---` line:
 - `- remote:` (optional): where the posted comment lives on the code host
   (e.g. its id or URL), so it can be found, answered or updated later. Set it
   when posting.
+- Replies (optional): a thread under the Note (or Hint), oldest first, each a
+  paragraph of its own: `**Reply from reviewer:** <text>` (written by the
+  mod) or `**Reply from agent:** <text>` (yours). When the reviewer replied,
+  answer with a `**Reply from agent:**` right after the last reply, unless
+  the reviewer only wants it in the chat. Replies go before Discussion and
+  Comment; the mod shows them in the note's card.
 - `**Discussion:**` (optional): your notes on what you and the reviewer
   discussed about this note and what was decided, so it can be looked up
   later. Keep it short and update it as the discussion goes on. It goes after
-  the Note; the mod doesn't show it.
+  the Note and the replies; the mod doesn't show it.
 - `**Comment:**` the final text to post. Absent until you draft it; it goes
   last, separated by a blank line.
 
@@ -162,6 +168,9 @@ never posted.
 
 - Same heading, side and code block rules as notes; a hint on a whole file
   has only `<path>` as heading. Keep each hint short and specific.
+- A hint may point at code the diff doesn't contain (another file, say); the
+  reviewer reads it with its code block in the mod's notes list, so include
+  the code block.
 - `status`: `open` (new) → set by the reviewer in the mod: `done` (agreed and
   handled, e.g. the reviewer wrote a note of their own) or `dismissed`
   (the reviewer disagrees). Write new hints as `open`; don't change the status
@@ -203,6 +212,8 @@ never posted.
 | Comment, `drafted`, `posted`          | you (`discarded` when agreed) |
 | `remote`, Discussion, `request`       | you                      |
 | Hints (`kind: hint`, `**Hint:**`)     | you; their status: mod   |
+| `**Reply from reviewer:**`            | mod                      |
+| `**Reply from agent:**`               | you                      |
 
 - Edit sections in place. Keep lines you don't know about intact, and don't
   reorder, reformat or renumber sections.

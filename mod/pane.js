@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window, nextCommand, shared, 
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setStatus, addReply, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE } from "./notes.js";
 import StartDialog from "./start.js";
 import { compared, kinds } from "./info.js";
 import { typeKey } from "./keys.js";
@@ -43,6 +43,8 @@ const colorOf = (n, t) => !isHint(n) ? t[STATUS[n.status] ?? "dim"]
 const dotRank = (key) => key === "hint" ? ORDER.length : rank(key);
 const dotColor = (key, t) => key === "hint" ? t.ansi5 : t[STATUS[key] ?? "dim"];
 const textOf = (n) => (isHint(n) ? n.hint : n.note) ?? "";
+// The same note across re-reads of the file (its section's text changes with each reply).
+const noteKey = (n) => [n.project, n.kind, n.path, n.from, n.to, n.side, n.code.join("\n"), textOf(n)].join("\0");
 // What the status filter hides or shows: a note's status, or hint:<status>.
 const filterKey = (n) => isHint(n) ? `hint:${n.status}` : n.status;
 // New panes hide these unless the reviewer saved another default.
@@ -102,6 +104,7 @@ export default class ReviewPane {
     this.reviewText = null; // the review file as last read; null: none yet
     this.editor = null; // { note?: the edited note, side, from, to, code, state, error, saving }
     this.fileNotes = false; // the open file's file-level notes are shown
+    this.expanded = new Set(); // noteKey()s of notes list rows outside the diff, opened in place
     this.nav = null; // { row, y }: the last jump, so repeated jumps go on from it
     this.filter = "";
     this.filterInput = InputState.new({ placeholder: "Filter files" });
@@ -903,7 +906,8 @@ export default class ReviewPane {
     ed.saving = true;
     cx.spawn(async (cx) => {
       try {
-        if (ed.note) await editNote(this.review, ed.note, text);
+        if (ed.reply) await addReply(this.review, ed.reply, text);
+        else if (ed.note) await editNote(this.review, ed.note, text);
         else {
           // With several projects every new note names its own.
           const project = this.projects.length > 1 ? this.current : null;
@@ -911,7 +915,7 @@ export default class ReviewPane {
           if (ed.hint) await setStatus(this.review, ed.hint, "done"); // agreed: the note takes over
         }
         await this.loadNotes();
-        if (this.editor === ed) { this.closeEditor(); if (ed.from !== null && !ed.note) this.sel = null; }
+        if (this.editor === ed) { this.closeEditor(); if (ed.from !== null && !ed.note && !ed.reply) this.sel = null; }
       } catch (e) { ed.error = String(e.message ?? e); ed.saving = false; }
       if (!this.closed) cx.notify();
     });
@@ -1015,7 +1019,13 @@ export default class ReviewPane {
           .when(this.limited, (el) => el.child(div().p(10).text_size(11).text_color(t.dim).child(`Showing the first ${MAX_FILES} files.`)))
           .when(outside.length > 0, (el) => el
             .child(div().px(8).pt(12).pb(4).text_size(11).text_color(t.dim).child("Notes outside this diff"))
-            .children(outside.map(([path, c]) => h_flex().h(22).flex_none().pl(22).pr(8).gap(6).items_center()
+            // A click shows their notes, opened, in the notes list.
+            .children(outside.map(([path, c]) => h_flex().id(`o:${path}`).h(22).flex_none().pl(22).pr(8).gap(6).items_center()
+              .cursor_pointer().hover((s) => s.bg(t.hover))
+              .on_click((_e, cx) => {
+                for (const n of this.shown()) if (n.path === path && this.ownerOf(n) === this.current) this.expanded.add(noteKey(n));
+                this.notesOpen = true; this.filterOpen = false; this.infoOpen = false; cx.notify();
+              })
               .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(path))
               .children(dots(c))))))
         .child(Scrollbar.vertical("review-files").absolute().inset_0()));
@@ -1096,8 +1106,10 @@ export default class ReviewPane {
   }
 
   // One note or hint with what can be done with it; `id` keeps cards apart.
-  noteCard(note, id, t) {
+  // `full`: with its code excerpt, for a note whose lines the diff doesn't show.
+  noteCard(note, id, t, full = false) {
     const { quiet, card } = this.controls(t);
+    const replying = this.editor?.reply && noteKey(this.editor.reply) === noteKey(note);
     const where = isReview(note) ? "whole review" : note.from === null ? `${note.path} · whole file`
       : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`;
     return card().id(`note-${id}`)
@@ -1105,6 +1117,7 @@ export default class ReviewPane {
         .child(div().text_size(10).font_semibold().text_color(colorOf(note, t)).child(isHint(note) ? `hint · ${note.status}` : note.status))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(where))
         .child(quiet(`note-chat-${id}`, "→ chat", (cx) => this.sendNote(note, cx)))
+        .when(!replying, (el) => el.child(quiet(`note-reply-${id}`, "Reply", (cx) => this.openEditor({ reply: note, side: note.side }, cx))))
         .children(isHint(note) ? this.hintActions(note, id, quiet) : [
           quiet(`note-edit-${id}`, "Edit", (cx) => this.openEditor({ note, side: note.side, review: isReview(note) }, cx)),
           note.status === "discarded"
@@ -1112,7 +1125,15 @@ export default class ReviewPane {
             : quiet(`note-discard-${id}`, "Discard", (cx) => this.changeStatus(note, "discarded", cx)),
           quiet(`note-del-${id}`, "Delete", (cx) => this.removeNote(note, cx)),
         ]))
+      .when(full && note.code.length > 0, (el) => el.child(v_flex().px(8).py(6).rounded(6).bg(t.background).overflow_hidden()
+        .font_family(settings().font_family ?? "JetBrains Mono").text_size(11).text_color(t.muted)
+        .children(note.code.slice(0, 40).map((line, i) => div().whitespace_nowrap().child(`${String((note.from ?? 1) + i).padStart(4)}  ${line}`)))))
       .child(div().text_color(t.foreground).child(textOf(note) || "—"))
+      // The thread: the reviewer's replies and the agent's.
+      .children(note.replies.map((r) => v_flex().pl(8).border_l(2).border_color(r.from === "agent" ? t.ansi5 : t.accent)
+        .child(div().text_size(10).font_semibold().text_color(t.dim).child(r.from === "agent" ? "Agent" : "You"))
+        .child(div().text_color(t.foreground).child(r.text))))
+      .when(replying, (el) => el.child(this.editorCard("Reply", t).w_full()))
       .when(Boolean(note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate().child(`remote: ${note.remote}`)))
       .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)));
   }
@@ -1136,7 +1157,7 @@ export default class ReviewPane {
 
   notePanel(t, size) {
     // A review note is written in the notes list, not here.
-    const ed = this.editor?.review ? null : this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
+    const ed = this.editor?.review || this.editor?.reply ? null : this.editor, forFile = ed ? ed.from === null || ed.note?.from === null : this.fileNotes;
     const lines = this.sel && !forFile ? this.selectedLines() : [];
     // File notes sit over the wider side.
     const side = forFile ? (size.new >= size.old ? 1 : 0) : ed?.side ?? this.sel.side;
@@ -1241,7 +1262,7 @@ export default class ReviewPane {
         (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.scroll).size_full())
       .child(Scrollbar.vertical(id).viewport_from_layout().absolute().inset_0())
       .children([hbar(0), hbar(1)].filter(Boolean))
-      .when((Boolean(sel) && !this.selecting) || (Boolean(this.editor) && !this.editor.review) || this.fileNotes, (el) => el.child(this.notePanel(t, size)))
+      .when((Boolean(sel) && !this.selecting) || (Boolean(this.editor) && !this.editor.review && !this.editor.reply) || this.fileNotes, (el) => el.child(this.notePanel(t, size)))
       // The old|new divider lies over the rows, so it works wherever you grab it.
       .when(!this.preview, (el) => el.child(div().absolute().top(0).bottom(0).left(size.old)
         .child(this.divider("divider-sides", "sides", t, () => { this.split = 0.5; }))));
@@ -1504,6 +1525,8 @@ export default class ReviewPane {
       .children(notes.flatMap((n, k) => {
         // Another project's notes open after switching to it; its review notes stay in this list.
         const here = !mine(n) || order.has(n.path);
+        // Outside the diff (an agent's hint on other code, say): opens in place.
+        const key = noteKey(n), open_ = !here && this.expanded.has(key);
         const open = (cx) => {
           if (isReview(n)) { this.showProject(this.ownerOf(n), cx); cx.notify(); }
           else this.goToNote(n, cx);
@@ -1511,11 +1534,16 @@ export default class ReviewPane {
         const where = isReview(n) ? "whole review" : n.from === null ? `${n.path} · file` : `${n.path}:${n.from}${n.to > n.from ? `-${n.to}` : ""}${n.side === 0 ? " (old)" : ""}`;
         const title = multi && (k === 0 || this.ownerOf(notes[k - 1]) !== this.ownerOf(n))
           ? [div().px(10).pt(k ? 10 : 6).pb(2).text_size(11).font_semibold().text_color(mine(n) ? t.foreground : t.muted).child(this.ownerOf(n))] : [];
-        return [...title, h_flex().id(`notes-${k}`).flex_none().px(10).py(4).gap(8).items_center()
-          .when(here, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => open(cx)))
+        const row = h_flex().id(`notes-${k}`).flex_none().px(10).py(4).gap(8).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => {
+            if (here) open(cx);
+            else { this.expanded.has(key) ? this.expanded.delete(key) : this.expanded.add(key); cx.notify(); }
+          })
           .child(div().flex_none().text_size(10).text_color(colorOf(n, t)).child(isHint(n) ? "◆" : "●"))
           .child(div().flex_none().max_w(320).truncate().text_color(here ? t.foreground : t.dim).child(where))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(textOf(n).replace(/\s+/g, " ")))];
+          .when(!here, (el) => el.child(div().flex_none().text_color(t.dim).child(open_ ? "▾ not in the diff" : "▸ not in the diff")))
+          .when(!open_, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(textOf(n).replace(/\s+/g, " "))));
+        return [...title, row, ...(open_ ? [div().flex_none().px(10).pb(6).child(this.noteCard(n, `out-${k}`, t, true).w_full())] : [])];
       }));
   }
 

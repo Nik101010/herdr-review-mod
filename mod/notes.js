@@ -124,6 +124,9 @@ function parse(raw) {
     note: text("Note") ?? "",
     hint: kind === "hint" ? text("Hint") ?? "" : null,
     comment: text("Comment"),
+    // The thread under the Note or Hint, oldest first: { from: "reviewer" | "agent", text }.
+    replies: [...raw.matchAll(new RegExp(`\\*\\*Reply from (reviewer|agent):\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`, "g"))]
+      .map((m) => ({ from: m[1], text: m[2].trim().replace(/^\\## /gm, "## ") })),
   };
 }
 
@@ -414,6 +417,19 @@ export async function setStatus(review, old, status) {
   await update(review, replaceSection(old, (raw) => /^- status:.*$/m.test(raw)
     ? raw.replace(/^- status:.*$/m, `- status: ${status}`)
     : raw.replace(/^(## .*)$/m, `$1\n- status: ${status}`)));
+}
+
+// The reviewer's reply: after the Note or Hint and the replies so far, before
+// Discussion and Comment.
+export async function addReply(review, old, reply) {
+  await update(review, replaceSection(old, (raw) => {
+    const own = raw.search(/^\*\*(Note|Hint):\*\*/m); // past the code excerpt
+    const after = own < 0 ? -1 : raw.slice(own).search(/\n+\*\*(Discussion|Comment):\*\*/);
+    const text = `**Reply from reviewer:** ${escape(reply)}`;
+    if (after >= 0) return `${raw.slice(0, own + after)}\n\n${text}${raw.slice(own + after)}`;
+    const body = raw.replace(/\s*$/, "");
+    return `${body}\n\n${text}${raw.slice(body.length) || "\n"}`;
+  }));
 }
 
 export async function deleteNote(review, old) {

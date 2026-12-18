@@ -231,7 +231,8 @@ invalid ones are ignored. The entry applies once per review, not on reloads.
 - A filter field above the list: case-insensitive substring match on the
   path; several words must all match. The tree shows matches and their folders.
 - Notes on files that aren't in the current diff are listed under
-  *Notes outside this diff*.
+  *Notes outside this diff*; a click opens the notes list with their notes
+  opened.
 - Clicking a file opens it in the diff view. Refreshes when the repo changes
   (`watchFolder` locally, polling for remote spaces), like the shipped
   `changes` mod.
@@ -356,6 +357,13 @@ terminal), whatever runs there.
   - *Dismiss*: the reviewer disagrees; grey.
   - A closed hint can be set back to `open` (*Reopen*). Hints can't be edited
     or deleted in the mod; they are never posted.
+- **Replies**: every card (note, hint, review note) has *Reply*; its editor
+  opens in the card and adds `**Reply from reviewer:** <text>` to the section,
+  after the Note/Hint and earlier replies, before Discussion and Comment. The
+  agent answers with `**Reply from agent:**`. The card shows the thread under
+  the text (You / Agent).
+- In the notes list, a note on code outside the diff (another file, say) shows
+  *▸ not in the diff* and opens in place as a card with its code excerpt.
 - A note's *→ chat* pastes `Note .review/<file> › <heading> ("<start of the
   Note>…")`, so the agent can find it to talk about it.
 - When line numbers drift (local edits), a note is shown where its code
@@ -521,6 +529,7 @@ Each note is one `##` section, separated by `---`:
 | `remote`, Discussion                  | agent                       |
 | `request`                             | start dialog or agent       |
 | Hints; their status                   | agent; mod                  |
+| `Reply from reviewer` / `from agent`  | mod / agent                 |
 
 Both sides must keep unknown lines intact when rewriting a section.
 

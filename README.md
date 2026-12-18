@@ -110,6 +110,11 @@ can:
 - **Done:** handled otherwise.
 - **Dismiss:** you disagree.
 
+Every note and hint has **Reply**: your answer goes into the review file under
+it, and the agent answers there too; the card shows the thread. A hint on code
+outside the diff opens in place in the notes list (with its code), or from
+*Notes outside this diff* under the file list.
+
 ### Working with the agent
 
 When a review opens, the mod copies the format description to
