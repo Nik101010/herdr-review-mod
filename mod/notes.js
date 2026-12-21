@@ -69,8 +69,13 @@ export function checkName(name) {
 // The heading of a note on the change as a whole (the MR/PR), not a file.
 export const REVIEW_NOTE = "(review)";
 
-// Under the review file's title: where an agent finds the instructions.
+// Under the review file's title: where an agent finds the format.
 const POINTER = [
+  "> The format of this file is described in",
+  `> ${INSTRUCTIONS} in this folder.`,
+].join("\n");
+// The earlier wording, replaced on the mod's next write.
+const OLD_POINTER = [
   "> If you do not remember how to process this file, read",
   `> ${INSTRUCTIONS} in this folder first.`,
 ].join("\n");
@@ -140,7 +145,7 @@ function parse(raw) {
     project: field("project"), // null: the first project's
     side: from === null ? null : field("side") === "old" ? 0 : 1,
     by: field("by") === "agent" ? "agent" : "reviewer",
-    category: CATEGORIES.includes(field("category")) ? field("category") : null,
+    category: CATEGORIES.includes(field("category")) ? field("category") : "comment", // missing or unknown: comment
     status: field("status") === "closed" ? "closed" : "open",
     // What the other party says to it: "agreed" | "disagreed" | null (not yet).
     agreement: { yes: "agreed", no: "disagreed" }[field("agreed")] ?? null,
@@ -337,8 +342,10 @@ async function update(review, change) {
   throw new Error("The review file keeps changing; try again.");
 }
 
-// Files written before the pointer existed get it under their title.
+// Files written before the pointer existed get it under their title; the
+// earlier wording is replaced.
 function withPointer(text) {
+  if (text.includes(OLD_POINTER)) return text.replace(OLD_POINTER, () => POINTER);
   if (text.includes(INSTRUCTIONS)) return text;
   return text.replace(/^(# .*\n)\n?/, `$1\n${POINTER}\n\n`);
 }

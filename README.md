@@ -129,15 +129,19 @@ the start dialog pastes them into the focused terminal (not sent), with a
 line asking the agent to keep them and save them next to review files it
 creates.
 
-Agents can also open the review for you, with a file, lines, view and filter
-of their choosing. A local agent runs `mod/open` with the review file and
-where to start. A remote agent prints the same target as a `file://` link,
-and you Cmd-click it.
+Agents can also bring up the review for you, with a file, lines, view and
+filter of their choosing. An agent on the machine the Herdr app runs on can
+open it directly with `mod/open`. Any agent, remote ones included, can print
+the same target as a `file://` link for you to Cmd-click. Which of these
+your agent does, if any, is up to you.
 The review opens above the agent's terminal, in place of the review already
 open there.
 
-The instructions cover only the file format, never comment style. Your
-project's conventions stay in charge. Nothing under `.review/` is committed:
+The instructions are a pure format reference: references, the review file,
+what the mod writes, opening a review. They don't tell the agent how to work
+(when to reply, draft or post comments, close notes, or leave source code
+alone), nor how to word comments. Teach your agent that yourself, per person
+or project. Nothing under `.review/` is committed:
 the mod adds it to `.git/info/exclude`.
 
 ## Keys

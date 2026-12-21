@@ -22,7 +22,8 @@ Status: built step by step (see git history). Open technical risks are listed at
   PRs are checked out locally before reviewing; posting is done by the agent
   with whatever tooling the machine has.
 - No rules about comment wording. Tone and conventions are the concrete
-  project's business; the agent instructions only specify the file format.
+  project's business; the agent instructions only specify the formats and
+  the mod's behaviour, never the agent's workflow.
 - No keys bound by the mod: the person binds its actions in keys.json (see Keys).
 - No remembered sizes across reviews.
 
@@ -406,8 +407,9 @@ terminal), whatever runs there.
   gone (compared at the recorded commit); the merge base, and how many base
   commits since it aren't in the diff; `request` and repo.
 - The mod re-reads the review file when it changes, so edits made by the agent
-  (status, agreement, replies, Comment) show up. Writes re-read first and retry if the
-  file changed meanwhile.
+  (status, agreement, replies, Comment) show up. Writes replace the whole file
+  through a temp file; they re-read first and start over if the file changed
+  meanwhile.
 
 ## Review file
 
@@ -424,11 +426,15 @@ folder (see Starting a review).
 - A new review (start dialog, file left empty) takes the next `<review>`
   number with version `01`.
 - Agents name the files they create themselves (`<name>-<version>.md`, e.g.
-  `login-rate-limit-01.md`; the instructions ask for a descriptive name).
-  The version is always the last two-digit number.
+  `login-rate-limit-01.md`; lower case, words joined by `-`, unique in the
+  folder).
+  The version is always the number (two digits or more) after the last `-`
+  before `.md`.
 - **New version** in the review pane starts the same name with the next
-  version (the highest in `.review/` + 1) in the same pane, e.g. after the agent implemented the reviewed step
-  (mostly local mode). The pane then shows and sends the new file.
+  version (the highest in `.review/` + 1) in the same pane: a fresh header,
+  no notes. When versions are made is up to the workflow (e.g. one per step
+  of the work); an agent may create one too. The pane then shows and sends
+  the new file.
 - The pane header shows the current file's name (opening the info popup),
   next to *New version*. The pane remembers a switched file across
   reloads. A new version's header takes the current base/head SHAs and the
@@ -445,8 +451,8 @@ folder (see Starting a review).
 ````markdown
 # Review: feature/login → main
 
-> If you do not remember how to process this file, read
-> herdr-review-mod-instructions.md in this folder first.
+> The format of this file is described in
+> herdr-review-mod-instructions.md in this folder.
 
 - mode: branches
 - base: main @ a1b2c3d
@@ -502,10 +508,10 @@ Each note is one `##` section, separated by `---`:
   the first project (so one-repo files need none).
 - File notes (on the whole file): heading `<path>` only, no `side`, no code
   block.
-- `side`: `new` | `old`.
+- `side`: `new` | `old` (missing: new).
 - `by`: `reviewer` | `agent` (missing: reviewer).
 - `category`: `comment` | `explanation` | `hint` | `question` | `finding`
-  (unknown or missing: none).
+  (unknown or missing: `comment`).
 - `status`: `open` | `closed` (missing: open).
 - `agreed: yes|no` (optional): the other party agrees / disagrees; missing:
   not yet.
@@ -515,36 +521,42 @@ Each note is one `##` section, separated by `---`:
   extension. This anchors the note when line numbers drift (especially in
   local mode).
 - `**Note:**` the author's text.
+- A `## ` line outside a code block starts a section wherever it stands, so
+  such lines in a section are written as `\## `; the mod escapes and
+  unescapes them in Notes and replies.
 - Replies: `**Reply from reviewer|agent:**`, `(agreed)` or `(disagreed)`
   before the colon once the other party said so.
-- `**Discussion:**` (optional): the agent's notes on the discussion with the
-  reviewer and decisions, for looking things up later. The mod neither shows
-  nor writes it.
+- `**Discussion:**` (optional): a place for the agent's own notes on the
+  note (e.g. what was discussed and decided), to look up later. The mod
+  neither shows nor writes it; using it is up to the agent.
 - `**Comment:**` the text to post; absent until the agent drafts it.
-- `- posted: <date>`, `- remote: <ref>`: set by the agent when posting.
+- `- posted: <YYYY-MM-DD>`, `- remote: <ref>`: set by the agent once actually
+  posted.
 - Files in the earlier format (`kind: hint`, statuses note/drafted/…) are
   not supported.
 
 ### Comments
 
-- The agent drafts Comments when the reviewer asks; posting happens when the
-  reviewer says the whole review is finished: open notes with a Comment and
-  no `posted` are presented, posted and get `posted` and `remote`. Failed
-  posts get neither, so a retry only covers those.
+- A Comment without `posted` is a draft (filter *drafted*); `posted` and
+  `remote` are only present once the Comment was actually posted, so a
+  failed post leaves neither. When the agent drafts and posts is not the
+  mod's business (see Agent instructions).
 
 ### Ownership
 
 | Part                                  | Written by                  |
 |---------------------------------------|-----------------------------|
 | Header, heading, side, code, Note, `by`, `category` | the author (mod for the reviewer) |
-| `status`                              | mod (agent when asked or agreed) |
+| `status`                              | mod (Close/Reopen), agent   |
 | `agreed` / `(agreed|disagreed)` on the agent's notes and replies | mod |
 | the same on the reviewer's            | agent                       |
 | Comment, `posted`, `remote`, Discussion | agent                   |
 | `request`                             | start dialog or agent       |
 | `Reply from reviewer` / `from agent`  | mod / agent                 |
 
-Both sides must keep unknown lines intact when rewriting a section.
+The table says which parts the mod writes; the format sets no permissions:
+the agent may write any part, as far as the reviewer lets it. Both sides must keep unknown lines intact when rewriting
+a section.
 
 ## Agent instructions
 
@@ -556,16 +568,23 @@ and change together with it.
   `<dir>/.review/herdr-review-mod-instructions.md` (on the repo's machine),
   replacing an outdated copy, and creates the review file with its header if
   it doesn't exist yet.
-- The review file's header points to them: *"If you do not remember how to
-  process this file, read herdr-review-mod-instructions.md in this folder
-  first."* Files without the pointer get it on the mod's next write.
+- The review file's header points to them: *"The format of this file is
+  described in herdr-review-mod-instructions.md in this folder."* Files
+  without the pointer get it on the mod's next write; the earlier wording
+  (*"If you do not remember how to process this file, read …"*) is replaced
+  then.
 - *Review file → chat* pastes the review file's path; that is all an agent
   needs to find its way.
-- Content: references (`path:N`, `path:A-B`, ` (old)` → `git show <base>:<path>`),
-  the review file format, agreeing, closing, comments and ownership, and the rules (don't
-  change source code unless asked, never commit `.review/`). No comment style,
-  no host-specific posting instructions: those come from the project and the
-  machine.
+- Content: a pure format reference: references (`path:N`, `path:A-B`,
+  ` (old)` → the merge base, local `HEAD`), the review file format and naming,
+  what the mod writes, the rules for concurrent editing (in place, keep
+  unknown lines, re-read first), opening a review, and that `.review/` is
+  excluded from git. No workflow (when to reply, draft, post, close, agree,
+  or whether to touch source code), no comment style, no host-specific
+  posting instructions: those come from the reviewer, the project and the
+  machine. The lead line of *Agent instructions → chat* is the reviewer's
+  message and may ask for things (keep them, save them next to new review
+  files).
 - `.review/` is the agent's working area in general (other working files may
   live there); none of it is committed.
 

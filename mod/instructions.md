@@ -1,51 +1,74 @@
-# Herdr review mod: instructions for agents
+# Herdr review mod: format reference for agents
 
-The reviewer looks at a diff in the Herdr review mod and talks to you in the
-terminal below it. Two things come from the mod: references to lines, pasted
-into the chat, and a review file in this folder with notes on the code, the
-reviewer's and yours.
-This file is written by the mod and replaced when the mod changes; don't edit it.
+The reviewer looks at a diff in the Herdr review mod and talks to an agent in
+the terminal below it. Two things come from the mod: references to lines,
+pasted into the chat, and a review file in this folder with notes on the
+code, by the reviewer and by the agent.
+
+This file describes those formats and what the mod does with them. It does
+not say when or how the agent should act: that comes from the reviewer, the
+project and the machine. The mod writes this file and replaces it when the
+mod changes, so edits to it are lost.
 
 ## References
 
 - `path:N` or `path:A-B` (followed by the lines in a code block) points at
   the **new** side: the working tree in a local review, the head branch in a
   branch review.
-- A trailing ` (old)` points at the **base** side. Read it with
-  `git show <base>:<path>` (local: `git show HEAD:<path>`), not from the
-  working file.
+- A trailing ` (old)` points at the **old** side, the one the diff compares
+  against: in a branch review the merge base of base and head
+  (`git show $(git merge-base <base> <head>):<path>`), in a local review
+  `HEAD` (`git show HEAD:<path>`), not the working file.
 - `Note <review file> › <heading> ("<start of the note>…")` points at a note
   in the review file: the section with that `##` heading (several may share
-  it; the quoted start of its Note tells them apart).
-- Paths are relative to the folder the chat runs in. When the reviewed repo
-  is another worktree (e.g. `.claude/worktrees/<name>/`), they start with
-  that folder; `- repo:` in the review file names the reviewed worktree, and
-  git commands such as `git show` run there with the path inside it.
+  it; the quoted start of its Note tells them apart). `<review file>` is the
+  file's path relative to the chat's folder when it lies inside it, else
+  absolute.
+- Paths in references are relative to the folder the chat runs in (paths in
+  the review file are not; see Notes). When the reviewed repo is another
+  worktree (e.g. `.claude/worktrees/<name>/`), they start with that folder;
+  `- repo:` in the review file names the reviewed worktree, and git commands
+  such as `git show` run there with the path inside it.
 - In a review of several repos (see Projects), a path starts with its repo's
   folder as seen from the chat's folder (relative, else absolute).
-- Line numbers are those of the given side when the reference was made.
-  If they no longer match, find the lines by the pasted code.
+- Line numbers are those of the given side when the reference was made. They
+  may have drifted since; the pasted code identifies the lines.
 
 ## Review file
 
-`.review/<name>-<version>.md`, in the reviewed repo or in the folder the
-review was started from. A review can have several versions (one per step,
-e.g. after you implemented the reviewed changes): same name, the two-digit
-version counted up (`-01`, `-02`, …). The reviewer tells you which file is
-current; earlier versions of the same review are useful history. The mod
-shows changes to the file right away; the reviewer sees what you write.
+`.review/<name>-<version>.md` in the folder a review is started from: the
+reviewed repo's top folder, or any other folder (e.g. one above several
+repos). The start dialog lists the review files of that folder; a review
+file anywhere can be opened by its path (see Opening the review).
 
-- Files the mod creates are named after the branch with a review number,
-  e.g. `feature-login-01-02.md` (name `feature-login-01`, version `02`).
-- When you create a review file, choose a name that says what the review is
-  about, e.g. `login-rate-limit-01.md`: lower case, words joined by `-`,
-  always with the version, and not the name of another review in that folder.
+- The version is the number (two digits or more) after the last `-`, right
+  before `.md`; digits elsewhere in the name don't count. A review can
+  have several versions, e.g. one per step of the work: same name, the
+  version counted up (`-01`, `-02`, …). Whether and when there are new
+  versions depends on the workflow. The mod's *New version* creates the next
+  one with a fresh header (current SHAs, the previous version's `request`)
+  and no notes; anyone else may create one too.
+- The reviewer's pane shows one review file, the current one, and shows
+  changes to it right away. That is usually the highest version, but the
+  reviewer can switch to another file; nothing in the files records which
+  one is shown.
+- Names the mod gives: `<branch>-<review>-<version>.md`, the head branch
+  with `/` replaced by `-` and a two-digit review number, e.g.
+  `feature-login-01-02.md` (name `feature-login-01`, version `02`).
+- Names chosen otherwise (e.g. by an agent): `<name>-<version>.md`, e.g.
+  `login-rate-limit-01.md`: lower case, words joined by `-`, not the name
+  of another review in that folder. A new file starts at version `01` with
+  the header below.
+- The quoted line under the title points to this file, so that any agent
+  session that comes across a review file can find the format, even one
+  that wasn't given these instructions. The mod adds it to files that lack
+  it on its next write.
 
 ````markdown
 # Review: feature/login → main
 
-> If you do not remember how to process this file, read
-> herdr-review-mod-instructions.md in this folder first.
+> The format of this file is described in
+> herdr-review-mod-instructions.md in this folder.
 
 - mode: branches
 - base: main @ a1b2c3d
@@ -70,9 +93,9 @@ shows changes to the file right away; the reviewer sees what you write.
 
 **Note:** <the author's words>
 
-**Reply from agent:** <your answer>
+**Reply from agent:** <the agent's answer>
 
-**Reply from reviewer (disagreed):** <the reviewer's answer, which you disagree with>
+**Reply from reviewer (disagreed):** <the reviewer's answer, which the agent disagrees with>
 
 **Discussion:** <what was discussed and decided>
 
@@ -85,10 +108,14 @@ shows changes to the file right away; the reviewer sees what you write.
 - `base`: `<ref> @ <short sha>`; local mode: `HEAD @ <sha>`
 - `head`: `<ref> @ <short sha>`; local mode: `working tree`
 - `repo`: absolute path on the machine the repo lives on
-- `request` (optional): the MR/PR (number or URL). Add or fix it when you learn
-  it. Other `- key: value` lines may appear; keep them.
-- Context for a note: `git diff <base>...<head> -- <path>` (branches) or
-  `git diff HEAD -- <path>` (local), run in `repo`.
+- `request` (optional): the MR/PR (number or URL).
+- Other `- key: value` lines may appear and must be kept.
+- The diff the mod shows: `git diff <base>...<head> -- <path>` (branches) or
+  `git diff HEAD -- <path>` (local), run in `repo`, with the refs as they are
+  now. The `@ <sha>` records where they were when the header was written;
+  the mod uses it only when a branch no longer exists (e.g. merged and
+  deleted). In a local review, commits made since move `HEAD`, and the diff
+  with it.
 
 ### Projects
 
@@ -112,122 +139,123 @@ indented below it:
 
 - Each note names its repo with `- project: <name>` under its heading;
   paths are relative to that repo. A section without it belongs to the first
-  project.
-- Each project has its own `request`: post a note's Comment on its project's
-  MR/PR. A `(review)` note is about its project's MR/PR as a whole.
-- Write new notes with `- project:` when the header lists projects.
+  project, so in a multi-repo file every note on another project needs it
+  (the mod writes it on all its new notes).
+- Each project has its own `request`. A note's Comment belongs to its
+  project's MR/PR; a `(review)` note is about its project's MR/PR as a whole.
 
 ### Notes
 
 Each note is one `##` section, preceded by a `---` line. Notes are written
-by the reviewer (in the mod) or by you; both kinds work the same way.
+by the reviewer (in the mod) or by the agent; both kinds have the same
+format. The mod appends new notes at the end of the file and lists notes in
+the order of its file list, not of the file.
 
 - `- project:` (several repos only): the repo the note is about.
-- Heading: `<path>:<line>` or `<path>:<start>-<end>`, line numbers of the
-  given side at the time of writing. If they no longer match, locate the note
-  by its code excerpt.
+- Heading: `<path>:<line>` or `<path>:<start>-<end>`. The path is relative
+  to the reviewed repo (`- repo:`, or the note's project), not to the chat's
+  folder. Line numbers are those of the given side at the time of writing;
+  the mod never updates them. When they have drifted, the mod shows the note
+  where its code excerpt now is.
 - A note on a whole file has only `<path>` as heading, and neither `side` nor
   a code block.
 - A note on the change as a whole (the MR/PR, not one file) has the heading
   `(review)`, likewise without `side` and code block (e.g. where to start
-  reading). Its Comment is posted as a general comment on the MR/PR.
-- `side`: `new` | `old` (`old` = the base version).
-- `by`: `reviewer` | `agent`, who wrote the Note.
+  reading). Its Comment is meant as a general comment on the MR/PR.
+- `side`: `new` | `old` (`old` = the old side, see References). Missing:
+  new.
+- `by`: `reviewer` | `agent`, who wrote the Note. Missing: reviewer.
 - `category`: what the note is, chosen by its author:
-  - `comment`: a plain remark, nothing more implied (the default for the
-    reviewer's new notes);
+  - `comment`: a plain remark, nothing more implied (the mod's default for
+    the reviewer's new notes);
   - `explanation`: how something works or why it is there;
   - `hint`: a place worth a close look (risky logic, a decision worth
-    questioning, something you're unsure about);
+    questioning, something the author is unsure about);
   - `question`: something the author wants answered;
   - `finding`: a problem or a change to ask for.
+
+  Missing or unknown: `comment`.
 - `status`: `open` | `closed` (nothing left to do about it, whether it was
-  handled, answered or found irrelevant).
+  handled, answered or found irrelevant). Missing: open. A closed note can
+  be reopened.
 - `agreed: yes` | `no` (optional): the other party (not the author) agrees or
-  disagrees with the note; without it, the other party hasn't said yet.
-- Code block: the referenced lines, verbatim (tabs expanded to spaces). The
+  disagrees with the note; without it, the other party hasn't said yet. It
+  is about the Note only; the verdicts on replies (see Replies) are separate
+  and don't change it.
+- Code block: the referenced lines, verbatim, except that tabs are expanded
+  to spaces (tab stops every 4 columns), as the mod shows them; with tabs
+  left in, the mod can't find the excerpt again once line numbers drift. The
   fence may be longer than three backticks when the code contains backticks.
-  Include it for code the diff doesn't contain too (another file, say): the
-  reviewer reads that note with its code in the mod's notes list.
-- `**Note:**` the author's text, possibly several lines. Change another's
-  Note only when the reviewer asks. A line starting with `\## ` is an escaped
-  `## `.
+  Notes on code the diff doesn't contain (another file, say) have one too,
+  and a `side` (normally `new`: the file as it is on the new side). The mod
+  doesn't open such files; it shows these notes with their code excerpt in
+  its notes list.
+- `**Note:**` the author's text, possibly several lines.
+- Escaping: any line of a section that starts with `## ` outside a code block
+  would start a new section, wherever it is (Note, replies, Discussion,
+  Comment). Write it as `\## `; it still means `## ` (e.g. in a Comment
+  posted to the code host), and the mod shows it so in Notes and replies.
+  Lines inside code blocks need no escaping, nor does a `---` line.
 - Replies (optional): a thread under the Note, oldest first, each a paragraph
-  of its own: `**Reply from reviewer:** <text>` (written by the mod) or
-  `**Reply from agent:** <text>` (yours). A reply the other party agrees with
-  is labelled `**Reply from reviewer (agreed):**`, one it disagrees with
-  `**Reply from reviewer (disagreed):**` (`… agent (agreed):` etc. when the
-  reviewer agrees or disagrees with yours). When the reviewer replied, answer with a
-  `**Reply from agent:**` right after the last reply, unless the reviewer only
-  wants it in the chat. Replies go before Discussion and Comment; the mod
-  shows them in the note's card.
-- `**Discussion:**` (optional): your notes on what you and the reviewer
-  discussed about this note and what was decided, so it can be looked up
-  later. Keep it short and update it as the discussion goes on. It goes after
-  the Note and the replies; the mod doesn't show it.
-- `**Comment:**` (optional): the text to post on the code host; it goes
-  last, separated by a blank line.
-- `posted: <date>`, `remote: <id or URL>`: set when the Comment was posted
-  (`remote` where it lives on the code host, so it can be found, answered or
-  updated later).
+  of its own: `**Reply from reviewer:** <text>` or
+  `**Reply from agent:** <text>`. The name in the label is the reply's
+  author; a `(agreed)` or `(disagreed)` after it is the *other* party's
+  verdict on that reply: `**Reply from reviewer (disagreed):**` is the
+  reviewer's reply, which the agent disagrees with (likewise
+  `… agent (agreed):`, the agent's reply the reviewer agrees with). A new
+  reply goes right after the last one. Replies go before Discussion and
+  Comment; the mod shows them in the note's card.
+- `**Discussion:**` (optional): a place where the agent can keep notes on
+  this note for itself, e.g. what was discussed and decided, to look up
+  later. The mod neither shows nor writes it; it is not hidden, though:
+  anyone reading the file sees it. Using it is up to the agent; any other
+  means of remembering works as well. It goes after the Note and the
+  replies.
+- `**Comment:**` (optional): the text meant for the code host; it goes last,
+  separated by a blank line.
+- `posted: <YYYY-MM-DD>`, `remote: <id or URL>`: present only once the
+  Comment was actually posted (`remote`: where it lives on the code host). A
+  Comment without `posted` counts as a draft in the mod's filters.
 
-Your own notes: write them where the reviewer should look, e.g. while
-preparing a review, with `by: agent`, a `category` and `status: open`.
-Keep each one short and specific. Preparing a review before the reviewer
-opens it: create the review file yourself with the header described above (a
-name of your choice, version `01`) and add your notes; the reviewer picks that
-file when starting the review, or you open it (see Opening the review). If a
-review file is already current, add them to it. If the reviewer pasted these
-instructions into the chat and `.review/herdr-review-mod-instructions.md`
-doesn't exist yet, save them there unchanged.
+Agreement, status and Comment are independent of each other: a posted note
+may stay open, a closed one may have an unposted Comment. The mod uses
+agreement only for display and filtering.
 
-### Agreeing and closing
+### What the mod writes
 
-- Agreeing is optional and only for filtering. The reviewer agrees or
-  disagrees with your notes and replies in the mod; you do so with the
-  reviewer's by adding `- agreed: yes` / `no` or the `(agreed)` /
-  `(disagreed)` label, when the reviewer wants it (e.g. "say where you agree").
-- `status: closed` is set by the reviewer in the mod, or by you when asked
-  or when you and the reviewer agreed the note is done (say why in the
-  Discussion). A closed note can be reopened.
-- Open/closed and the Comment are independent: a posted note may stay open
-  while the discussion on the MR/PR goes on, and be closed later.
+The format doesn't restrict who writes which part: the agent may write any
+of them, as far as the reviewer lets it. The mod writes these parts, from
+the reviewer's actions:
 
-### Comments
+- the reviewer's notes (header fields, heading, `side`, code, Note, `by`,
+  `category`) and `**Reply from reviewer:**`;
+- `status` (Close / Reopen);
+- `agreed` and the `(agreed)` / `(disagreed)` labels on the agent's notes and
+  replies;
+- `- project:` on new notes, and `request` from the start dialog.
 
-- Drafting: when the reviewer asks for comments, write a `**Comment:**` for
-  each note meant for the MR/PR's author (usually open findings and
-  questions, and the notes the reviewer agreed with; ask when unsure) and show
-  the reviewer the drafts.
-- Posting happens when the reviewer says the whole review is finished:
-  present the open notes with a Comment and no `posted`, post them, and set
-  `posted` and `remote` on each one posted. A failed post gets neither, so a
-  retry only covers those. Never post a closed note's Comment unless asked.
+Everything else (the agent's notes and replies, agreement on the reviewer's
+notes and replies, Discussion, Comment, `posted`, `remote`) is never written
+by the mod.
 
-### Ownership
-
-| Part                                        | Written by                |
-|---------------------------------------------|---------------------------|
-| Header, heading, side, code, Note, `by`, `category` | the note's author (mod for the reviewer; you otherwise only when asked) |
-| `status`                                    | mod (you when asked or agreed) |
-| `agreed`, `(agreed)`/`(disagreed)` on yours | mod                     |
-| the same on the reviewer's notes and replies | you                     |
-| Comment, `posted`, `remote`, Discussion, `request` | you             |
-| `**Reply from reviewer:**`                  | mod                       |
-| `**Reply from agent:**`                     | you                       |
+Rules for anyone writing the file, because the mod and the agent write it at
+the same time:
 
 - Edit sections in place. Keep lines you don't know about intact, and don't
-  reorder, reformat or renumber sections.
-- The mod may add or delete sections while you work: re-read the file right
+  reorder or reformat sections.
+- The mod may add or delete sections at any time: re-read the file right
   before editing it.
+- The mod writes the whole file at once (through a temporary file), re-reads
+  it just before and starts over if it changed meanwhile. There is no lock,
+  but the window for a lost change is small, as long as others write the
+  file in one go as well, not piece by piece.
 
 ## Opening the review
 
-You can open the review in the reviewer's Herdr window, e.g. after preparing
-it with your notes, or to show the place you are talking about. It opens above
-your terminal, with the repos and diffs its review file's header names, and
-replaces a review open there. The target is the review file, optionally with
-where to start:
+A review can be brought up in the reviewer's Herdr window from the agent's
+terminal. It opens above that terminal, with the repos and diffs its review
+file's header names, and replaces a review open there. The target is the
+review file, optionally with where to start:
 
 ```
 /path/to/.review/feature-login-01-02.md?project=api&path=src/auth/login.ts&line=42-47
@@ -242,25 +270,26 @@ where to start:
   `open`, `closed`; `agreed`, `disagreed`, `undecided`; the categories; `no-comment`,
   `drafted`, `posted`; or `all`. Within each of these groups that `show`
   names a value of, only the named values show; the other groups show all
-  (`show=agent+open`: your open notes). Without it, the reviewer's default.
+  (`show=agent+open`: the agent's open notes). Without it, the reviewer's
+  default.
 - Percent-encode spaces and other special characters in values.
 
-How:
+There are two ways; which one is used, if any, is up to the reviewer:
 
-- Local terminal (`herdr-app` and `$HC_TERMINAL_ID` exist): run
-  `~/.config/herdr-app/mods/review/open '<target>'`. It shows your terminal's
-  tab.
-- Otherwise (e.g. a remote machine): write the target as a `file://` URL
-  with its absolute path, on a line of its own with nothing after it (no
-  period, no bracket, no backticks), e.g.
-  `file:///path/to/.review/feature-login-01-02.md?path=src/a.ts&line=42`;
-  the reviewer opens it with a Cmd-click. (A plain path works only without
-  `?…`.)
+- **Open it directly.** Possible only when the agent runs on the machine
+  the Herdr app runs on: then `herdr-app` is on the `PATH` and
+  `$HC_TERMINAL_ID` is set. Run
+  `~/.config/herdr-app/mods/review/open '<target>'`; it shows the agent
+  terminal's tab. On a remote machine the Herdr app is connected to, neither
+  exists, and the agent cannot control the app.
+- **Show a link** the reviewer opens with a Cmd-click. Works on any machine,
+  remote ones included: write the target as a `file://` URL with its
+  absolute path, on a line of its own with nothing after it (no period, no
+  bracket, no backticks), e.g.
+  `file:///path/to/.review/feature-login-01-02.md?path=src/a.ts&line=42`.
+  (A plain path works only without `?…`.)
 
-## Rules
+## The `.review/` folder
 
-- Don't change source code during a review unless asked.
-- Never commit `.review/` (the mod lists it in `.git/info/exclude`). Other
-  files there are working files too.
-- How comments are worded and how they are posted is not defined here: follow
-  the project's and the machine's own instructions and tools.
+The mod lists `.review/` in `.git/info/exclude`: everything in it is a
+working file, not part of the repo, including other files placed there.
