@@ -159,7 +159,7 @@ review file and one chat.
 
 - **Switcher** above the file filter: the shown project's name, `n/m` with
   several. A click lists the projects (name, `head → base` or local changes,
-  count of visible notes and open hints) and *+ Add repository*.
+  count of visible open notes) and *+ Add repository*.
 - Picking a project shows its files and diff; the header names it
   (`api · feature/login → main`) with its request. The choice outlives
   reloads.
@@ -187,12 +187,13 @@ and what to compare. The target is the file's path, optionally with where
 the pane starts (`target.js`):
 
 ```
-/path/.review/feature-01-01.md?project=api&path=src/a.ts&line=42-47&side=old&view=file&notes=open&show=note+drafted+hint:open
+/path/.review/feature-01-01.md?project=api&path=src/a.ts&line=42-47&side=old&view=file&notes=open&show=agent+open
 ```
 
 `project`, `path` with `line` (`N` | `A-B`) and `side` (`new` | `old`),
-`view` (`diff` | `file`), `notes=open`, `show` (statuses separated by `+`
-or `,`, `all`; replaces the filter). Values are percent-decoded; unknown or
+`view` (`diff` | `file`), `notes=open`, `show` (filter values separated by
+`+` or `,`, `all`; replaces the filter: in each group it names a value of,
+only the named values show, the other groups show all). Values are percent-decoded; unknown or
 invalid ones are ignored. The entry applies once per review, not on reloads.
 
 - **`mod/open <target>`** (local agents): needs `herdr-app` and
@@ -226,8 +227,8 @@ invalid ones are ignored. The entry applies once per review, not on reloads.
 
 - All files changed in the selected mode, as a folder tree; per file the
   change kind (added, modified, deleted) and +/- counts.
-- Files with notes are marked: one coloured dot with a count per status
-  present (note blue/accent, drafted yellow, posted green).
+- Files with notes are marked: a coloured dot with a count for open notes per
+  author (yours accent, the agent's purple) and a grey one for closed notes.
 - A filter field above the list: case-insensitive substring match on the
   path; several words must all match. The tree shows matches and their folders.
 - Notes on files that aren't in the current diff are listed under
@@ -253,8 +254,8 @@ invalid ones are ignored. The entry applies once per review, not on reloads.
   fixed. Each column shows its own position bar. (Vertical scrolling is shared
   so rows stay aligned.)
 - Lines with notes show a marker; clicking the line shows its notes. With
-  several notes on a line the marker shows a count and the colour of the least
-  advanced status (note → drafted → posted → discarded).
+  several notes on a line the marker shows a count and the colour of an open
+  note, the reviewer's first.
 - A toolbar above the diff: the file path, *Diff | File*, *File note*,
   *→ chat* (pastes the file's path into the chat), previous/next change
   block, previous/next note, *Search* and *Go to line* (a number means the
@@ -282,7 +283,7 @@ invalid ones are ignored. The entry applies once per review, not on reloads.
 | Action               | What it does                                             | Suggested key |
 |----------------------|----------------------------------------------------------|---------------|
 | `review.next_change` / `review.prev_change` | next / previous change block | `d` / `shift-d` |
-| `review.next_note` / `review.prev_note`     | next / previous note or hint, selecting its lines | `c` / `shift-c` |
+| `review.next_note` / `review.prev_note`     | next / previous note, selecting its lines         | `c` / `shift-c` |
 | `review.add_note`      | note on the selected lines                             | `n` |
 | `review.add_file_note` | note on the whole file                                 | `shift-n` |
 | `review.search`        | into the search field                                  | `cmd-f` |
@@ -331,52 +332,55 @@ terminal), whatever runs there.
 
 ## Notes
 
+- One kind of note, by either author: `by: reviewer` (written in the mod) or
+  `by: agent`. Colour by author: accent for the reviewer's, purple for the
+  agent's, faded once closed.
 - Add a note on a line or selected range: *Add note* on the selection bar opens
-  an editor in place (⌘↩ saves, Esc cancels).
+  an editor in place (⌘↩ saves, Esc cancels). The editor has category chips
+  (comment, explanation, hint, question, finding); a new note starts as
+  *comment*, a plain remark.
 - File notes: *File note* in the diff toolbar shows the file's notes (count
-  and status colour on the button) and *Add file note*.
-- Noted lines get a marker in the gutter, coloured by status (note: accent,
-  drafted: yellow, posted: green, discarded: red); the file list shows a note
-  count per file and status.
-- Selecting a noted line shows its notes (status, Note, Comment if drafted)
-  above the selection bar, with *→ chat*, *Edit*, *Discard* (or *Restore*:
-  back to `drafted` with a Comment, else `note`) and *Delete*.
+  and author colour on the button) and *Add file note*.
+- Noted lines get a marker in the gutter; the file list shows note counts per
+  file (open per author, closed).
+- Selecting a noted line shows its notes above the selection bar. A card
+  shows author and category, *closed*, *✓ agreed* / *✗ disagreed*, *comment drafted/posted*,
+  the place, the Note, the replies, the Comment and when it was posted, and
+  the actions *→ chat*, *Reply*, *Agree* / *Disagree* (the agent's notes only; the chosen one is marked, a second click takes it back),
+  *Close*/*Reopen*, and *Edit*/*Delete* (the reviewer's own notes only; Edit
+  changes text and category).
 - **Review notes** are on the change as a whole (the MR/PR): heading
   `## (review)`, no side and no code block; the agent posts their Comment as a
   general MR/PR comment. The notes list in the header shows them first, under
-  *Whole review*, as cards (→ chat, Edit, Discard, Delete) with *Add review
-  note*, whose editor opens right there. Hints may target `(review)` too.
-- **Hints** are the agent's: places it wants the reviewer to look at closely
-  (`- kind: hint`, text under `**Hint:**`), e.g. written while preparing the
-  review. They show in purple: gutter marker, a count of open hints in the
-  file list, `Hints ● n` in the header, ◆ in the notes list; *Notes ↑↓* stops
-  at them too. A hint's card offers *→ chat* and, while `open`:
-  - *Agree*: a note editor on the same lines, prefilled with the hint's text;
-    saving adds the note and sets the hint `done`.
-  - *Done*: handled otherwise (e.g. a comment elsewhere); faded purple.
-  - *Dismiss*: the reviewer disagrees; grey.
-  - A closed hint can be set back to `open` (*Reopen*). Hints can't be edited
-    or deleted in the mod; they are never posted.
-- **Replies**: every card (note, hint, review note) has *Reply*; its editor
-  opens in the card and adds `**Reply from reviewer:** <text>` to the section,
-  after the Note/Hint and earlier replies, before Discussion and Comment. The
-  agent answers with `**Reply from agent:**`. The card shows the thread under
-  the text (You / Agent).
+  *Whole review*, as cards with *Add review note*, whose editor opens right
+  there.
+- **Agreement** is the other party's: the reviewer agrees or disagrees with
+  the agent's notes (`- agreed: yes|no`) and replies (`**Reply from agent
+  (agreed|disagreed):**`) in the mod; the agent marks the reviewer's in the
+  file. Without it the other party hasn't said yet. Only for filtering.
+- **Status** is `open` | `closed`; closing covers done, answered and
+  dismissed alike. The Comment's state (none, drafted, posted) is separate.
+- **Replies**: every card has *Reply*; its editor opens in the card and adds
+  `**Reply from reviewer:** <text>` to the section, after the Note and earlier
+  replies, before Discussion and Comment. The agent answers with
+  `**Reply from agent:**`. The card shows the thread under the text (You /
+  Agent, *✓ agreed* / *✗ disagreed*); the agent's replies have *Agree* / *Disagree*.
 - In the notes list, a note on code outside the diff (another file, say) shows
   *▸ not in the diff* and opens in place as a card with its code excerpt.
 - A note's *→ chat* pastes `Note .review/<file> › <heading> ("<start of the
   Note>…")`, so the agent can find it to talk about it.
 - When line numbers drift (local edits), a note is shown where its code
   excerpt now is (the nearest match); the file itself isn't rewritten.
-- The header shows `Notes ● n | ● n | ● n` (note, drafted, posted; discarded
-  when there are any). A click lists every note (status dot, `path:line`,
-  start of the Note) in file-list order; picking one opens its file and
+- The header shows `Notes ● n | ● n · n closed` (open notes of the reviewer
+  and of the agent). A click lists every note (author dot, `path:line`,
+  category, start of the Note) in file-list order; picking one opens its file and
   selects its lines (file notes: their panel). Notes on files outside the diff
   are listed but can't be opened.
-- **Status filter:** the sliders icon in the header, next to the notes button,
-  opens a list of checkboxes, one per note status (note, drafted, posted,
-  discarded) and per hint status (open, done, dismissed). Unchecked
-  statuses are left out of:
+- **Filter:** the sliders icon in the header, next to the notes button,
+  opens checkboxes in groups: author (You, Agent), status (open, closed),
+  agreement (agreed, disagreed, not yet), category (the five) and comment (none,
+  drafted, posted). A note is left out when any of its values is unchecked,
+  of:
   - the notes list (including *Whole review*);
   - the file list's dots;
   - the diff's markers and note cards;
@@ -386,8 +390,8 @@ terminal), whatever runs there.
   The header counts keep counting them, dimmed. While something is hidden,
   the icon is accent-coloured with `n hidden`, and *Show all* shows
   everything.
-- A new pane starts from the default filter. Built in, only `note`, `drafted`
-  and open hints show. *Save as default* in the filter makes the pane's
+- A new pane starts from the default filter. Built in, closed notes are
+  hidden. *Save as default* in the filter makes the pane's
   current choice the default for every new review (`setShared("review.hidden")`).
   *Reset* puts the pane back on the default; *Reset default*, shown while a
   saved default differs from the built-in one, restores the built-in one.
@@ -402,7 +406,7 @@ terminal), whatever runs there.
   gone (compared at the recorded commit); the merge base, and how many base
   commits since it aren't in the diff; `request` and repo.
 - The mod re-reads the review file when it changes, so edits made by the agent
-  (status, Comment, edited Note) show up. Writes re-read first and retry if the
+  (status, agreement, replies, Comment) show up. Writes re-read first and retry if the
   file changed meanwhile.
 
 ## Review file
@@ -454,14 +458,22 @@ folder (see Starting a review).
 
 ## src/auth/login.ts:42-47
 - side: new
-- status: drafted
-- remote: <id or URL of the posted comment, once posted>
+- by: reviewer
+- category: finding
+- status: open
+- agreed: yes
+- posted: 2026-03-14
+- remote: <id or URL of the posted comment>
 
 ```ts
 <selected lines, verbatim, as they were when the note was written>
 ```
 
-**Note:** <the reviewer's words>
+**Note:** <the author's words>
+
+**Reply from agent:** <answer>
+
+**Reply from reviewer (disagreed):** <answer the agent disagrees with>
 
 **Discussion:** <what was discussed and decided>
 
@@ -491,44 +503,45 @@ Each note is one `##` section, separated by `---`:
 - File notes (on the whole file): heading `<path>` only, no `side`, no code
   block.
 - `side`: `new` | `old`.
-- `status`: see below.
+- `by`: `reviewer` | `agent` (missing: reviewer).
+- `category`: `comment` | `explanation` | `hint` | `question` | `finding`
+  (unknown or missing: none).
+- `status`: `open` | `closed` (missing: open).
+- `agreed: yes|no` (optional): the other party agrees / disagrees; missing:
+  not yet.
+- The `- key: value` lines right under the heading are the section's fields;
+  the mod reads and writes only those.
 - Code block: the referenced lines, verbatim. Language tag from the file
   extension. This anchors the note when line numbers drift (especially in
   local mode).
-- `**Note:**` the reviewer's text. Written by the mod; edited by the agent only
-  when asked.
-- `- remote:` (optional): reference to the posted comment on the code host,
-  free text (e.g. a GitLab note id or a URL). Set by the agent when posting.
+- `**Note:**` the author's text.
+- Replies: `**Reply from reviewer|agent:**`, `(agreed)` or `(disagreed)`
+  before the colon once the other party said so.
 - `**Discussion:**` (optional): the agent's notes on the discussion with the
   reviewer and decisions, for looking things up later. The mod neither shows
   nor writes it.
-- `**Comment:**` the final text to post. Absent until the agent drafts it.
+- `**Comment:**` the text to post; absent until the agent drafts it.
+- `- posted: <date>`, `- remote: <ref>`: set by the agent when posting.
+- Files in the earlier format (`kind: hint`, statuses note/drafted/…) are
+  not supported.
 
-### Status flow
+### Comments
 
-| status    | meaning                                         | set by |
-|-----------|-------------------------------------------------|--------|
-| `note`    | only the reviewer's Note exists                 | mod    |
-| `drafted` | agent wrote a Comment and presented it          | agent  |
-| `posted`  | Comment was posted to the code host             | agent  |
-| `discarded` | not to be posted (found irrelevant)           | reviewer in the mod, or agent when agreed |
-
-- The mod writes `note` and `discarded` (and restores a discarded note); it
-  displays the other states.
-- Posting happens when the reviewer says the whole review is finished: the
-  agent presents all `drafted` comments, posts them, marks each `posted`.
-  Failed posts stay `drafted`, so a retry only covers those.
+- The agent drafts Comments when the reviewer asks; posting happens when the
+  reviewer says the whole review is finished: open notes with a Comment and
+  no `posted` are presented, posted and get `posted` and `remote`. Failed
+  posts get neither, so a retry only covers those.
 
 ### Ownership
 
 | Part                                  | Written by                  |
 |---------------------------------------|-----------------------------|
-| Header, heading, side, code, Note     | mod (agent only when asked)|
-| `status: note`, `discarded`           | mod (agent: `discarded` when agreed) |
-| Comment, `drafted`, `posted`          | agent                       |
-| `remote`, Discussion                  | agent                       |
+| Header, heading, side, code, Note, `by`, `category` | the author (mod for the reviewer) |
+| `status`                              | mod (agent when asked or agreed) |
+| `agreed` / `(agreed|disagreed)` on the agent's notes and replies | mod |
+| the same on the reviewer's            | agent                       |
+| Comment, `posted`, `remote`, Discussion | agent                   |
 | `request`                             | start dialog or agent       |
-| Hints; their status                   | agent; mod                  |
 | `Reply from reviewer` / `from agent`  | mod / agent                 |
 
 Both sides must keep unknown lines intact when rewriting a section.
@@ -549,7 +562,7 @@ and change together with it.
 - *Review file → chat* pastes the review file's path; that is all an agent
   needs to find its way.
 - Content: references (`path:N`, `path:A-B`, ` (old)` → `git show <base>:<path>`),
-  the review file format, status flow and ownership, and the rules (don't
+  the review file format, agreeing, closing, comments and ownership, and the rules (don't
   change source code unless asked, never commit `.review/`). No comment style,
   no host-specific posting instructions: those come from the project and the
   machine.

@@ -79,11 +79,11 @@ In the review pane:
   *Send to chat* and *Add note*. Text is pasted into the chat, never
   submitted.
 - **Header:**
-  - `Notes ● n | ● n | ● n` counts notes by status. Click it for the list of
-    all notes and the notes on the whole review.
-  - The sliders icon filters notes and hints by status. Hidden ones leave the
-    notes list, the file list and the diff; the counts in the header stay.
-    By default only `note`, `drafted` and open hints show. *Save as default*
+  - `Notes ● n | ● n · n closed` counts open notes, yours and the agent's.
+    Click it for the list of all notes and the notes on the whole review.
+  - The sliders icon filters notes by author, status, agreement, category and
+    comment. Hidden ones leave the notes list, the file list and the diff;
+    the counts in the header stay. By default closed notes are hidden. *Save as default*
     makes your choice the default for new reviews. *Reset* goes back to the
     default, *Reset default* back to the built-in one.
   - The review file's name shows what the review compares, per repo:
@@ -93,27 +93,28 @@ In the review pane:
     file's path into the chat.
   - *New version* starts the next version of the review file.
 
-### Notes, statuses and hints
+### Notes
 
-| Status      | Colour | Meaning                                    |
-|-------------|--------|--------------------------------------------|
-| `note`      | blue   | your note, nothing drafted yet             |
-| `drafted`   | yellow | the agent wrote a comment for it           |
-| `posted`    | green  | the comment is on the code host            |
-| `discarded` | red    | not going to be posted                     |
+There is one kind of note, written by you (blue) or by the agent (purple).
+Each has:
 
-**Hints** (purple) are the agent's pointers to code you should look at
-closely, for example written while it prepares the review. For each hint you
-can:
+- a **category**, picked by its author: *comment* (a plain remark;
+  the default), *explanation*, *hint*, *question* or *finding* (you pick it in the
+  note editor);
+- a **status**: *open* or *closed* (*Close* / *Reopen*; closed notes fade);
+- **agreement**: the other party agrees, disagrees or hasn't said yet. You
+  answer the agent's notes and replies with *Agree* / *Disagree* (a second
+  click takes it back); the agent marks yours in the file;
+- **replies**: *Reply* adds yours under the note, the agent answers there
+  too; the card shows the thread;
+- a **comment** the agent drafts to post on the code host, and when it was
+  posted. This is independent of open/closed: a posted note can stay open
+  while the discussion goes on.
 
-- **Agree:** a note on the same lines, prefilled with the hint's text.
-- **Done:** handled otherwise.
-- **Dismiss:** you disagree.
-
-Every note and hint has **Reply**: your answer goes into the review file under
-it, and the agent answers there too; the card shows the thread. A hint on code
-outside the diff opens in place in the notes list (with its code), or from
-*Notes outside this diff* under the file list.
+Category, status, agreement and comment are only for filtering. *Edit* and
+*Delete* are for your own notes. A note on code outside the diff opens in
+place in the notes list (with its code), or from *Notes outside this diff*
+under the file list.
 
 ### Working with the agent
 
@@ -162,7 +163,7 @@ keyboard:
 | Action               | What it does                                             | Suggested key |
 |----------------------|----------------------------------------------------------|---------------|
 | `review.next_change` / `review.prev_change` | next / previous change block | `d` / `shift-d` |
-| `review.next_note` / `review.prev_note`     | next / previous note or hint, selecting its lines | `c` / `shift-c` |
+| `review.next_note` / `review.prev_note`     | next / previous note, selecting its lines         | `c` / `shift-c` |
 | `review.add_note`      | note on the selected lines                             | `n` |
 | `review.add_file_note` | note on the whole file                                 | `shift-n` |
 | `review.search`        | into the search field                                  | `cmd-f` |

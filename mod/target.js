@@ -1,7 +1,7 @@
 // What an agent's `open` call or a clicked link names: a review file and,
 // optionally, where the pane starts:
-//   /repo/.review/feature-01-01.md?project=api&path=src/a.ts&line=42-47&side=old&view=file&notes=open&show=note+drafted+hint:open
-// Values may be percent-encoded; `+` and `,` separate the statuses of `show`.
+//   /repo/.review/feature-01-01.md?project=api&path=src/a.ts&line=42-47&side=old&view=file&notes=open&show=agent+open
+// Values may be percent-encoded; `+` and `,` separate the values of `show`.
 
 const decode = (v) => { try { return decodeURIComponent(v.replace(/\+/g, " ")); } catch { return v; } };
 

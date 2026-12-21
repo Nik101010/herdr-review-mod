@@ -1,8 +1,9 @@
 // The review file: <dir>/.review/<name>.md, notes as `##` sections (SPEC.md).
 // `review`: { dir, machine, file, projects }; dir is where .review/ lives, each
 // project { name, repo, mode, base, head, request } one reviewed repo.
-// The mod adds sections, edits a section's Note and deletes sections; every
-// other line (the agent's Comment, status, anything unknown) is kept as is.
+// Each section is one note, the reviewer's or the agent's. The mod adds
+// sections, edits a section's Note, fields and replies, and deletes sections;
+// every other line (the agent's Comment, anything unknown) is kept as is.
 import { exec, readTextFile, appHome } from "herdr";
 import { git, repoRoot, verify } from "./git.js";
 import { fenceLanguage } from "./send.js";
@@ -74,8 +75,29 @@ const POINTER = [
   `> ${INSTRUCTIONS} in this folder first.`,
 ].join("\n");
 
-// The start of the next bold label (Note, Discussion, Comment, …) in a section.
-const LABEL = String.raw`\n\*\*[A-Z][\w ]*:\*\*`;
+// What a note is, for filtering: the author picks one. `comment` is a plain remark, the default.
+export const CATEGORIES = ["comment", "explanation", "hint", "question", "finding"];
+
+// The start of the next bold label (Note, Reply from agent (disagreed), Comment, …) in a section.
+const LABEL = String.raw`\n\*\*[A-Z][\w ()]*:\*\*`;
+
+// The `- key: value` lines right under a section's heading, as line indexes: [first, end).
+function fieldLines(lines) {
+  const h = lines.findIndex((l) => l.startsWith("## "));
+  let end = h + 1;
+  while (end < lines.length && /^- [\w-]+:/.test(lines[end])) end++;
+  return [h + 1, end];
+}
+
+// Sets a field of a section's raw text; value null removes it. A new one goes last.
+function withField(raw, name, value) {
+  const lines = raw.split("\n"), [first, end] = fieldLines(lines);
+  const at = lines.slice(first, end).findIndex((l) => l.startsWith(`- ${name}:`));
+  if (at >= 0 && value === null) lines.splice(first + at, 1);
+  else if (at >= 0) lines[first + at] = `- ${name}: ${value}`;
+  else if (value !== null) lines.splice(end, 0, `- ${name}: ${value}`);
+  return lines.join("\n");
+}
 
 // A section starts at a `## ` line outside code; the `---` before it belongs to it.
 function split(text) {
@@ -104,29 +126,32 @@ function parse(raw) {
   // `## path:N`, `## path:A-B`, or `## path` for a note on the whole file.
   const h = raw.match(/^## (.+?)(?::(\d+)(?:-(\d+))?)?[ \t]*$/m);
   if (!h) return null;
-  const field = (name) => raw.match(new RegExp(`^- ${name}:[ \\t]*(\\S+)`, "m"))?.[1] ?? null;
+  const lines = raw.split("\n"), [first, end] = fieldLines(lines), fields = {};
+  for (const l of lines.slice(first, end)) { const m = l.match(/^- ([\w-]+):[ \t]*(.*)$/); fields[m[1]] ??= m[2].trim(); }
+  const field = (name) => fields[name] || null;
   const code = raw.match(/^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/m);
   const text = (label) => {
     const m = raw.match(new RegExp(`\\*\\*${label}:\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`));
     return m ? m[1].trim().replace(/^\\## /gm, "## ") : null;
   };
   const from = h[2] ? +h[2] : null;
-  // The agent's hints (`- kind: hint`) point the reviewer at something.
-  const kind = field("kind") === "hint" ? "hint" : "note";
   return {
     raw, path: h[1], from, to: h[3] ? +h[3] : from,
     project: field("project"), // null: the first project's
     side: from === null ? null : field("side") === "old" ? 0 : 1,
-    kind,
-    status: field("status") ?? (kind === "hint" ? "open" : "note"),
-    remote: raw.match(/^- remote:[ \t]*(.+)$/m)?.[1].trim() ?? null,
+    by: field("by") === "agent" ? "agent" : "reviewer",
+    category: CATEGORIES.includes(field("category")) ? field("category") : null,
+    status: field("status") === "closed" ? "closed" : "open",
+    // What the other party says to it: "agreed" | "disagreed" | null (not yet).
+    agreement: { yes: "agreed", no: "disagreed" }[field("agreed")] ?? null,
+    remote: field("remote"),
+    posted: field("posted"), // when the Comment was posted
     code: code ? code[2].split("\n") : [],
     note: text("Note") ?? "",
-    hint: kind === "hint" ? text("Hint") ?? "" : null,
     comment: text("Comment"),
-    // The thread under the Note or Hint, oldest first: { from: "reviewer" | "agent", text }.
-    replies: [...raw.matchAll(new RegExp(`\\*\\*Reply from (reviewer|agent):\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`, "g"))]
-      .map((m) => ({ from: m[1], text: m[2].trim().replace(/^\\## /gm, "## ") })),
+    // The thread under the Note, oldest first: { from: "reviewer" | "agent", agreement, text }.
+    replies: [...raw.matchAll(new RegExp(`\\*\\*Reply from (reviewer|agent)(?: \\((agreed|disagreed)\\))?:\\*\\*[ \\t]*([\\s\\S]*?)(?=${LABEL}|$)`, "g"))]
+      .map((m) => ({ from: m[1], agreement: m[2] ?? null, text: m[3].trim().replace(/^\\## /gm, "## ") })),
   };
 }
 
@@ -189,15 +214,16 @@ function fenced(code, lang) {
 
 // from === null: a note on the whole file, without side and code.
 // project: set in a review of several repos.
-function section({ path, side, from, to, code, note, project }) {
+function section({ path, side, from, to, code, note, category, project }) {
   const owner = project ? [`- project: ${project}`] : [];
-  if (from === null) return ["---", "", `## ${path}`, ...owner, "- status: note", "", `**Note:** ${escape(note)}`, ""].join("\n");
+  const fields = ["- by: reviewer", `- category: ${category}`, "- status: open"];
+  if (from === null) return ["---", "", `## ${path}`, ...owner, ...fields, "", `**Note:** ${escape(note)}`, ""].join("\n");
   return [
     "---", "",
     `## ${path}:${from}${to > from ? `-${to}` : ""}`,
     ...owner,
     `- side: ${side === 0 ? "old" : "new"}`,
-    "- status: note", "",
+    ...fields, "",
     fenced(code, fenceLanguage(path)), "",
     `**Note:** ${escape(note)}`, "",
   ].join("\n");
@@ -371,7 +397,7 @@ function withRequest(rows, project, request) {
   return next;
 }
 
-// note: { path, side, from, to, code (text), note, project }.
+// note: { path, side, from, to, code (text), note, category, project }.
 export async function addNote(review, note) {
   const head = await headerOf(review);
   await update(review, (text) => {
@@ -404,26 +430,34 @@ function replaceSection(old, make) {
   };
 }
 
-// Replaces the Note's text, up to the Comment (or the section's end).
-export async function editNote(review, old, note) {
+// Replaces the Note's text, up to the next label (or the section's end), and the category.
+export async function editNote(review, old, note, category) {
   await update(review, replaceSection(old, (raw) => {
     const re = new RegExp(`\\*\\*Note:\\*\\*[ \\t]*[\\s\\S]*?(?=\\n+${LABEL.slice(2)}|\\s*$)`);
-    return re.test(raw) ? raw.replace(re, () => `**Note:** ${escape(note)}`) : `${raw.replace(/\n*$/, "\n")}\n**Note:** ${escape(note)}\n`;
+    const next = re.test(raw) ? raw.replace(re, () => `**Note:** ${escape(note)}`) : `${raw.replace(/\n*$/, "\n")}\n**Note:** ${escape(note)}\n`;
+    return withField(next, "category", category);
   }));
 }
 
-// Sets the `- status:` line (after the heading when there is none).
-export async function setStatus(review, old, status) {
-  await update(review, replaceSection(old, (raw) => /^- status:.*$/m.test(raw)
-    ? raw.replace(/^- status:.*$/m, `- status: ${status}`)
-    : raw.replace(/^(## .*)$/m, `$1\n- status: ${status}`)));
+// Sets a `- key: value` field (status, agreed); value null removes it.
+export async function setField(review, old, name, value) {
+  await update(review, replaceSection(old, (raw) => withField(raw, name, value)));
 }
 
-// The reviewer's reply: after the Note or Hint and the replies so far, before
+// The other party's word on the reply at `index` (oldest first): "agreed", "disagreed" or null.
+export async function setReplyAgreement(review, old, index, agreement) {
+  await update(review, replaceSection(old, (raw) => {
+    let i = -1;
+    return raw.replace(/\*\*Reply from (reviewer|agent)(?: \((?:agreed|disagreed)\))?:\*\*/g,
+      (label, from) => ++i === index ? `**Reply from ${from}${agreement ? ` (${agreement})` : ""}:**` : label);
+  }));
+}
+
+// The reviewer's reply: after the Note and the replies so far, before
 // Discussion and Comment.
 export async function addReply(review, old, reply) {
   await update(review, replaceSection(old, (raw) => {
-    const own = raw.search(/^\*\*(Note|Hint):\*\*/m); // past the code excerpt
+    const own = raw.search(/^\*\*Note:\*\*/m); // past the code excerpt
     const after = own < 0 ? -1 : raw.slice(own).search(/\n+\*\*(Discussion|Comment):\*\*/);
     const text = `**Reply from reviewer:** ${escape(reply)}`;
     if (after >= 0) return `${raw.slice(0, own + after)}\n\n${text}${raw.slice(own + after)}`;
