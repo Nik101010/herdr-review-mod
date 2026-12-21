@@ -134,6 +134,7 @@ export default class ReviewPane {
     this.infoOpen = false; // what the review compares, under the review file's name
     this.info = null; // { [project]: compared() } while infoOpen; null: loading
     this.adder = null; // the form that adds a repo (a StartDialog)
+    this.over = new Set(); // the popups under the pointer (hover)
     this.watches = {}; // what follow() watches: { key: { folder, promise } }
     // Filter values whose notes the list and the diff leave out: this pane's choice, else the default.
     this.hidden = new Set(defaultHidden());
@@ -523,11 +524,24 @@ export default class ReviewPane {
     return { list, diff, old, new: Math.max(0, diff - HANDLE - old) };
   }
 
+  // GPUI hands a press to every element under the pointer, and a popup's
+  // stop_propagation only keeps it from the popup's ancestors, not from the
+  // file list and the diff beneath it: their handlers ask this first.
+  underPopup() {
+    const open = { notes: this.notesOpen, filter: this.filterOpen, info: this.infoOpen, projects: this.projectsOpen, adder: Boolean(this.adder) };
+    return [...this.over].some((name) => open[name]);
+  }
+
+  hover(name, over) {
+    over ? this.over.add(name) : this.over.delete(name);
+  }
+
   // A draggable divider; a double-click restores the default.
   divider(id, kind, t, reset) {
     const active = this.drag === kind;
     return div().id(id).w(HANDLE).h_full().flex_none().flex().justify_center().cursor_col_resize()
       .on_mouse_down("left", (e, cx) => {
+        if (this.underPopup()) return;
         if (e.click_count >= 2) { reset(); this.drag = null; } else this.drag = kind;
         cx.stop_propagation();
         cx.notify();
@@ -950,7 +964,7 @@ export default class ReviewPane {
       const open = !this.collapsed.has(row.path);
       return h_flex().id(`d:${row.path}`).h(22).flex_none().pl(pad).pr(8).gap(4).items_center().cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { open ? this.collapsed.add(row.path) : this.collapsed.delete(row.path); cx.notify(); })
+        .on_click((_e, cx) => { if (this.underPopup()) return; open ? this.collapsed.add(row.path) : this.collapsed.delete(row.path); cx.notify(); })
         .child(div().w(10).flex_none().text_color(t.dim).child(open ? "▾" : "▸"))
         .child(div().flex_1().min_w(0).truncate().child(row.label));
     }
@@ -958,7 +972,7 @@ export default class ReviewPane {
     return h_flex().id(`f:${f.path}`).h(22).flex_none().pl(pad + 14).pr(8).gap(6).items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => { this.handle.focus(); this.select(f.path, cx); cx.notify(); })
+      .on_click((_e, cx) => { if (this.underPopup()) return; this.handle.focus(); this.select(f.path, cx); cx.notify(); })
       .child(div().w(10).flex_none().text_size(11).font_semibold().text_color(t[color]).child(letter))
       .child(div().flex_1().min_w(0).truncate().text_color(f.kind === "D" ? t.muted : t.foreground).child(row.label))
       .when(Boolean(row.notes), (el) => el.children(Object.entries(row.notes ?? {})
@@ -977,7 +991,7 @@ export default class ReviewPane {
       .when(this.projectsOpen, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
-        if (!this.projectsOpen && Date.now() - (this.projectsClosedAt ?? 0) < 300) return;
+        if (this.underPopup() || (!this.projectsOpen && Date.now() - (this.projectsClosedAt ?? 0) < 300)) return;
         this.projectsOpen = !this.projectsOpen; this.notesOpen = false; this.filterOpen = false; cx.notify();
       })
       .child(div().flex_1().min_w(0).truncate().font_semibold().child(this.project()?.name ?? ""))
@@ -992,6 +1006,8 @@ export default class ReviewPane {
     return v_flex().id("projects-popup").absolute().top(this.headerHeight + TOOLBAR).left(6).w(Math.max(240, Math.min(440, this.width - 20))).py(4).rounded(8)
       .bg(t.popover).border(1).border_color(t.border).shadow_md().text_size(12)
       .on_mouse_down_out((_e, cx) => { this.projectsOpen = false; this.projectsClosedAt = Date.now(); cx.notify(); })
+      .on_hover((over) => this.hover("projects", over))
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .children(this.projects.map((p, i) => h_flex().id(`project-${i}`).px(10).py(4).gap(8).items_center().cursor_pointer()
         .when(p.name === this.current, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
@@ -1037,6 +1053,7 @@ export default class ReviewPane {
             .children(outside.map(([path, c]) => h_flex().id(`o:${path}`).h(22).flex_none().pl(22).pr(8).gap(6).items_center()
               .cursor_pointer().hover((s) => s.bg(t.hover))
               .on_click((_e, cx) => {
+                if (this.underPopup()) return;
                 for (const n of this.shown()) if (n.path === path && this.ownerOf(n) === this.current) this.expanded.add(noteKey(n));
                 this.notesOpen = true; this.filterOpen = false; this.infoOpen = false; cx.notify();
               })
@@ -1259,7 +1276,7 @@ export default class ReviewPane {
       // Press selects a line on the side under the pointer; drag extends it,
       // shift-press extends the current selection.
       .on_mouse_down("left", (e, cx) => {
-        if (this.editor) return; // the note being written keeps its lines
+        if (this.editor || this.underPopup()) return; // the note being written keeps its lines
         this.handle.focus();
         this.fileNotes = false;
         const zoom = settings().zoom ?? 1, x = (e.local_position?.x ?? 0) / zoom, y = (e.local_position?.y ?? 0) / zoom;
@@ -1270,6 +1287,7 @@ export default class ReviewPane {
         cx.notify();
       })
       .on_scroll_wheel((e, cx) => {
+        if (this.underPopup()) return;
         let dx = e.delta.x;
         if (!dx && e.modifiers?.shift) dx = e.delta.y;
         if (!dx) return;
@@ -1308,7 +1326,7 @@ export default class ReviewPane {
         .children(items))
       .child(div().id(`bar-${key}-more`).flex_none().h(TOOLBAR).px(8).flex().items_center().cursor_pointer()
         .text_color(open ? t.foreground : t.dim).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.wide[key] = !open; cx.notify(); })
+        .on_click((_e, cx) => { if (this.underPopup()) return; this.wide[key] = !open; cx.notify(); })
         .child(open ? "⌃" : "⋯"));
   }
 
@@ -1319,7 +1337,7 @@ export default class ReviewPane {
     const tool = (id, text, action, enabled = true, on = false) => div().id(id).flex_none().px(6).py(1).rounded(5)
       .text_color(enabled ? t.muted : t.dim)
       .when(on, (el) => el.bg(t.selected))
-      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(cx); cx.notify(); }))
+      .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { if (this.underPopup()) return; action(cx); cx.notify(); }))
       .child(text);
     const sep = () => div().w(1).h(14).mx(4).flex_none().bg(t.border);
     const field = (state, w) => Input.new(state).w(w).flex_none().h(22).px(6).rounded(5).border(1).border_color(t.input).bg(t.surface).text_size(12).text_color(t.foreground);
@@ -1404,6 +1422,8 @@ export default class ReviewPane {
     return v_flex().id("filter-popup").absolute().top(this.headerHeight).left(10).w(320).py(6).rounded(8)
       .bg(t.popover).border(1).border_color(t.border).shadow_md().text_size(12)
       .on_mouse_down_out((_e, cx) => { this.filterOpen = false; this.filterClosedAt = Date.now(); cx.notify(); })
+      .on_hover((over) => this.hover("filter", over))
+      .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(h_flex().px(10).gap(12).items_start()
         .child(v_flex().flex_1().children(FILTERS.slice(0, 3).map(group)))
         .child(v_flex().flex_1().children(FILTERS.slice(3).map(group))))
@@ -1507,6 +1527,7 @@ export default class ReviewPane {
       .max_h(Math.max(120, this.height * 0.7)).overflow_y_scroll().pt(8).rounded(8).bg(t.popover).border(1).border_color(t.border).shadow_md()
       .text_size(12)
       .on_mouse_down_out((_e, cx) => { this.infoOpen = false; this.infoClosedAt = Date.now(); cx.notify(); })
+      .on_hover((over) => this.hover("info", over))
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(h_flex().px(12).pb(8).gap(8).items_center()
         .child(v_flex().flex_1().min_w(0)
@@ -1535,6 +1556,7 @@ export default class ReviewPane {
         if (this.editor?.review) this.closeEditor();
         cx.notify();
       })
+      .on_hover((over) => this.hover("notes", over))
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       // The change as a whole: its notes as cards, written right here.
       .child(v_flex().flex_none().px(10).pt(4).pb(8).gap(6).border_b(1).border_color(t.border)
@@ -1639,6 +1661,7 @@ export default class ReviewPane {
       .when(Boolean(this.adder), (el) => el.child(div().id("adder").absolute().top(this.headerHeight).left(10)
         .w(Math.max(320, Math.min(480, this.width - 20))).h(Math.max(240, Math.min(600, this.height - this.headerHeight - 10)))
         .rounded(8).border(1).border_color(t.border).shadow_md().overflow_hidden()
+        .on_hover((over) => this.hover("adder", over))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_scroll_wheel((_e, cx) => cx.stop_propagation())
         .child(this.adder.render())));
