@@ -36,6 +36,11 @@ const isReview = (n) => n.path === REVIEW_NOTE;
 const authorColor = (by, t) => by === "agent" ? t.ansi5 : t.accent;
 const colorOf = (n, t) => n.status === "closed" ? authorColor(n.by, t) + "60" : authorColor(n.by, t);
 const authorOf = (by) => by === "agent" ? "Agent" : "You";
+// Categories come first on a note, each in its own colour; a plain comment stays neutral.
+const CATEGORY_COLOR = { comment: "muted", explanation: "ansi6", hint: "ansi4", question: "ansi3", finding: "ansi1" };
+const categoryColor = (c, t) => t[CATEGORY_COLOR[c] ?? "muted"];
+const categoryTag = (c, t, faded = false) => div().flex_none().px(6).rounded(4).text_size(10).font_semibold()
+  .bg(categoryColor(c, t) + "26").text_color(faded ? t.dim : categoryColor(c, t)).child(c);
 // The note's Comment: none yet, drafted or posted (independent of open/closed).
 const commentOf = (n) => n.posted || n.remote ? "posted" : n.comment ? "drafted" : "no-comment";
 const COMMENT = { drafted: ["comment drafted", "ansi3"], posted: ["comment posted", "ansi2"] };
@@ -51,7 +56,7 @@ const FILTERS = [
   ["Author", [["reviewer", "You", (t) => t.accent], ["agent", "Agent", (t) => t.ansi5]]],
   ["Status", [["open", "open", null], ["closed", "closed", null]]],
   ["Agreement", [["agreed", "agreed", (t) => t.ansi2], ["disagreed", "disagreed", (t) => t.ansi1], ["undecided", "not yet", null]]],
-  ["Category", CATEGORIES.map((c) => [c, c, null])],
+  ["Category", CATEGORIES.map((c) => [c, c, (t) => categoryColor(c, t)])],
   ["Comment", [["no-comment", "none", null], ["drafted", "drafted", (t) => t.ansi3], ["posted", "posted", (t) => t.ansi2]]],
 ];
 const FILTER_KEYS = FILTERS.flatMap(([, list]) => list.map(([key]) => key));
@@ -1145,8 +1150,8 @@ export default class ReviewPane {
     const comment = COMMENT[commentOf(note)], closed = note.status === "closed";
     return card().id(`note-${id}`)
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_none().text_size(10).font_semibold().text_color(colorOf(note, t))
-          .child(`${authorOf(note.by)}${note.category ? ` · ${note.category}` : ""}`))
+        .when(Boolean(note.category), (el) => el.child(categoryTag(note.category, t, closed)))
+        .child(div().flex_none().text_size(10).font_semibold().text_color(colorOf(note, t)).child(authorOf(note.by)))
         .when(closed, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child("closed")))
         .when(Boolean(note.agreement), (el) => el.child(this.agreementMark(note.agreement, t)))
         .when(Boolean(comment), (el) => el.child(div().flex_none().text_size(10).text_color(t[comment[1]]).child(comment[0])))
@@ -1190,7 +1195,7 @@ export default class ReviewPane {
       // A note's category; replies have none.
       .when(!ed.reply, (el) => el.child(h_flex().gap(4).flex_wrap().children(CATEGORIES.map((c) => div().id(`note-cat-${c}`).px(8).py(1).rounded(10)
         .text_size(11).cursor_pointer().border(1)
-        .when(ed.category === c, (el) => el.bg(t.selected).border_color(t.accent).text_color(t.foreground))
+        .when(ed.category === c, (el) => el.bg(categoryColor(c, t) + "26").border_color(categoryColor(c, t)).text_color(categoryColor(c, t)))
         .when(ed.category !== c, (el) => el.border_color(t.border).text_color(t.muted).hover((s) => s.bg(t.hover)))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); ed.category = c; ed.state.focus(); cx.notify(); })
         .child(c)))))
@@ -1405,9 +1410,12 @@ export default class ReviewPane {
       .when(this.hidden.size > 0, (el) => el.child(`${this.hidden.size} hidden`));
   }
 
-  // Which notes the notes list, the file list and the diff show, in two columns.
+  // Which notes the notes list, the file list and the diff show, in two columns,
+  // each value with how many notes (of all) have it.
   filterPopup(t) {
     const { quiet } = this.controls(t);
+    const count = {};
+    for (const n of this.notes) for (const k of filterKeys(n)) count[k] = (count[k] ?? 0) + 1;
     const group = ([title, entries]) => v_flex().py(2)
       .child(div().py(2).text_size(11).text_color(t.dim).child(title))
       .children(entries.map(([key, label, color]) => {
@@ -1417,7 +1425,8 @@ export default class ReviewPane {
           .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.toggleFilter(key); cx.notify(); })
           .child(div().w(12).flex_none().text_color(on ? t.foreground : t.dim).child(on ? "☑" : "☐"))
           .when(Boolean(color), (el) => el.child(div().flex_none().text_size(10).text_color(on ? color(t) : t.dim).child("●")))
-          .child(div().text_color(on ? t.foreground : t.dim).child(label));
+          .child(div().flex_1().text_color(on ? t.foreground : t.dim).child(label))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(String(count[key] ?? 0)));
       }));
     return v_flex().id("filter-popup").absolute().top(this.headerHeight).left(10).w(320).py(6).rounded(8)
       .bg(t.popover).border(1).border_color(t.border).shadow_md().text_size(12)
@@ -1584,8 +1593,8 @@ export default class ReviewPane {
             else { this.expanded.has(key) ? this.expanded.delete(key) : this.expanded.add(key); cx.notify(); }
           })
           .child(div().flex_none().text_size(10).text_color(colorOf(n, t)).child("●"))
+          .when(Boolean(n.category), (el) => el.child(categoryTag(n.category, t, n.status === "closed")))
           .child(div().flex_none().max_w(320).truncate().text_color(here ? t.foreground : t.dim).child(where))
-          .when(Boolean(n.category), (el) => el.child(div().flex_none().text_color(t.dim).child(n.category)))
           .when(!here, (el) => el.child(div().flex_none().text_color(t.dim).child(open_ ? "▾ not in the diff" : "▸ not in the diff")))
           .when(!open_, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(textOf(n).replace(/\s+/g, " "))));
         return [...title, row, ...(open_ ? [div().flex_none().px(10).pb(6).child(this.noteCard(n, `out-${k}`, t, true).w_full())] : [])];

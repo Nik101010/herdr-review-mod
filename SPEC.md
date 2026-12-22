@@ -339,13 +339,15 @@ terminal), whatever runs there.
 - Add a note on a line or selected range: *Add note* on the selection bar opens
   an editor in place (⌘↩ saves, Esc cancels). The editor has category chips
   (comment, explanation, hint, question, finding); a new note starts as
-  *comment*, a plain remark.
+  *comment*, a plain remark. Categories are tagged in colour, first on a card
+  and in the notes list: comment neutral, explanation cyan, hint blue,
+  question yellow, finding red.
 - File notes: *File note* in the diff toolbar shows the file's notes (count
   and author colour on the button) and *Add file note*.
 - Noted lines get a marker in the gutter; the file list shows note counts per
   file (open per author, closed).
 - Selecting a noted line shows its notes above the selection bar. A card
-  shows author and category, *closed*, *✓ agreed* / *✗ disagreed*, *comment drafted/posted*,
+  shows category and author, *closed*, *✓ agreed* / *✗ disagreed*, *comment drafted/posted*,
   the place, the Note, the replies, the Comment and when it was posted, and
   the actions *→ chat*, *Reply*, *Agree* / *Disagree* (the agent's notes only; the chosen one is marked, a second click takes it back),
   *Close*/*Reopen*, and *Edit*/*Delete* (the reviewer's own notes only; Edit
@@ -373,14 +375,14 @@ terminal), whatever runs there.
 - When line numbers drift (local edits), a note is shown where its code
   excerpt now is (the nearest match); the file itself isn't rewritten.
 - The header shows `Notes ● n | ● n · n closed` (open notes of the reviewer
-  and of the agent). A click lists every note (author dot, `path:line`,
-  category, start of the Note) in file-list order; picking one opens its file and
+  and of the agent). A click lists every note (author dot,
+  category, `path:line`, start of the Note) in file-list order; picking one opens its file and
   selects its lines (file notes: their panel). Notes on files outside the diff
   are listed but can't be opened.
 - **Filter:** the sliders icon in the header, next to the notes button,
   opens checkboxes in groups: author (You, Agent), status (open, closed),
   agreement (agreed, disagreed, not yet), category (the five) and comment (none,
-  drafted, posted). A note is left out when any of its values is unchecked,
+  drafted, posted), each with how many notes (of all) have it. A note is left out when any of its values is unchecked,
   of:
   - the notes list (including *Whole review*);
   - the file list's dots;

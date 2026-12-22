@@ -82,7 +82,7 @@ In the review pane:
   - `Notes ● n | ● n · n closed` counts open notes, yours and the agent's.
     Click it for the list of all notes and the notes on the whole review.
   - The sliders icon filters notes by author, status, agreement, category and
-    comment. Hidden ones leave the notes list, the file list and the diff;
+    comment, each value with how many notes have it. Hidden ones leave the notes list, the file list and the diff;
     the counts in the header stay. By default closed notes are hidden. *Save as default*
     makes your choice the default for new reviews. *Reset* goes back to the
     default, *Reset default* back to the built-in one.
@@ -100,7 +100,8 @@ Each has:
 
 - a **category**, picked by its author: *comment* (a plain remark;
   the default), *explanation*, *hint*, *question* or *finding* (you pick it in the
-  note editor);
+  note editor). It comes first on a card and in the notes list, tagged in
+  its own colour;
 - a **status**: *open* or *closed* (*Close* / *Reopen*; closed notes fade);
 - **agreement**: the other party agrees, disagrees or hasn't said yet. You
   answer the agent's notes and replies with *Agree* / *Disagree* (a second
