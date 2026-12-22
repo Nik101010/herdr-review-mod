@@ -367,7 +367,9 @@ terminal), whatever runs there.
   `**Reply from reviewer:** <text>` to the section, after the Note and earlier
   replies, before Discussion and Comment. The agent answers with
   `**Reply from agent:**`. The card shows the thread under the text (You /
-  Agent, *✓ agreed* / *✗ disagreed*); the agent's replies have *Agree* / *Disagree*.
+  Agent, *✓ agreed* / *✗ disagreed*); the agent's replies have *Agree* / *Disagree*,
+  the reviewer's show *Edit* / *Delete* on hover (Edit opens the editor in
+  the reply's place and keeps its label).
 - In the notes list, a note on code outside the diff (another file, say) shows
   *▸ not in the diff* and opens in place as a card with its code excerpt.
 - A note's *→ chat* pastes `Note .review/<file> › <heading> ("<start of the

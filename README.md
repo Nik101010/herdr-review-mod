@@ -107,7 +107,7 @@ Each has:
   answer the agent's notes and replies with *Agree* / *Disagree* (a second
   click takes it back); the agent marks yours in the file;
 - **replies**: *Reply* adds yours under the note, the agent answers there
-  too; the card shows the thread;
+  too; the card shows the thread. Hover one of yours for *Edit* / *Delete*;
 - a **comment** the agent drafts to post on the code host, and when it was
   posted. This is independent of open/closed: a posted note can stay open
   while the discussion goes on.

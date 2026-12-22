@@ -5,7 +5,7 @@ import { run, theme, settings, panes, watchFolder, window, nextCommand, shared, 
 import { changedFiles, treeRows, MAX_FILES } from "./changes.js";
 import { loadDiff } from "./diff.js";
 import { reference, pasteInto } from "./send.js";
-import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setField, setReplyAgreement, addReply, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE, CATEGORIES } from "./notes.js";
+import { reviewPath, reviewFile, readReview, parseReview, prepareReview, addNote, editNote, deleteNote, setField, setReplyAgreement, addReply, editReply, listReviews, nextVersion, projectName, usableRef, REVIEW_NOTE, CATEGORIES } from "./notes.js";
 import StartDialog from "./start.js";
 import { compared, kinds } from "./info.js";
 import { typeKey } from "./keys.js";
@@ -941,7 +941,8 @@ export default class ReviewPane {
     ed.saving = true;
     cx.spawn(async (cx) => {
       try {
-        if (ed.reply) await addReply(this.review, ed.reply, text);
+        if (ed.reply && ed.index !== undefined) await editReply(this.review, ed.reply, ed.index, text);
+        else if (ed.reply) await addReply(this.review, ed.reply, text);
         else if (ed.note) await editNote(this.review, ed.note, text, ed.category);
         else {
           // With several projects every new note names its own.
@@ -958,6 +959,14 @@ export default class ReviewPane {
   removeNote(note, cx) {
     cx.spawn(async (cx) => {
       try { await deleteNote(this.review, note); await this.loadNotes(); this.notesError = ""; }
+      catch (e) { this.notesError = String(e.message ?? e); }
+      if (!this.closed) cx.notify();
+    });
+  }
+
+  removeReply(note, index, cx) {
+    cx.spawn(async (cx) => {
+      try { await editReply(this.review, note, index, null); await this.loadNotes(); this.notesError = ""; }
       catch (e) { this.notesError = String(e.message ?? e); }
       if (!this.closed) cx.notify();
     });
@@ -1144,7 +1153,9 @@ export default class ReviewPane {
   // `full`: with its code excerpt, for a note whose lines the diff doesn't show.
   noteCard(note, id, t, full = false) {
     const { quiet, card } = this.controls(t);
-    const replying = this.editor?.reply && noteKey(this.editor.reply) === noteKey(note);
+    // The reply editor on this card: a new reply (no index) or one of the reviewer's.
+    const mine = this.editor?.reply && noteKey(this.editor.reply) === noteKey(note);
+    const replying = mine && this.editor.index === undefined, editing = mine ? this.editor.index : undefined;
     const where = isReview(note) ? "whole review" : note.from === null ? `${note.path} · whole file`
       : `${note.path}:${note.from}${note.to > note.from ? `-${note.to}` : ""}${note.side === 0 ? " (old)" : ""}`;
     const comment = COMMENT[commentOf(note)], closed = note.status === "closed";
@@ -1160,10 +1171,17 @@ export default class ReviewPane {
         .font_family(settings().font_family ?? "JetBrains Mono").text_size(11).text_color(t.muted)
         .children(note.code.slice(0, 40).map((line, i) => div().whitespace_nowrap().child(`${String((note.from ?? 1) + i).padStart(4)}  ${line}`)))))
       .child(div().text_color(t.foreground).child(textOf(note) || "—"))
-      // The thread: the reviewer's replies and the agent's; the agent's can be agreed or disagreed with.
-      .children(note.replies.map((r, i) => v_flex().pl(8).border_l(2).border_color(authorColor(r.from, t))
+      // The thread: the reviewer's replies and the agent's; the agent's can be agreed or disagreed
+      // with, the reviewer's edited and deleted (their buttons show on hover).
+      .children(note.replies.map((r, i) => editing === i ? this.editorCard("Edit reply", t).w_full()
+        : v_flex().id(`reply-${id}-${i}`).pl(8).border_l(2).border_color(authorColor(r.from, t))
+        .on_hover((over, cx) => { const k = `${id}-${i}`; if (over) this.hoveredReply = k; else if (this.hoveredReply === k) this.hoveredReply = null; cx.notify(); })
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(10).font_semibold().text_color(t.dim).child(authorOf(r.from)))
+          .when(r.from === "reviewer", (el) => el.child(div().flex_1())
+            .child(h_flex().gap(2).when(this.hoveredReply !== `${id}-${i}`, (el) => el.invisible())
+              .child(quiet(`reply-edit-${id}-${i}`, "Edit", (cx) => this.openEditor({ reply: note, index: i, value: r.text, side: note.side }, cx)).text_size(11))
+              .child(quiet(`reply-del-${id}-${i}`, "Delete", (cx) => this.removeReply(note, i, cx)).text_size(11))))
           .when(Boolean(r.agreement), (el) => el.child(this.agreementMark(r.agreement, t)))
           .when(r.from === "agent", (el) => el.child(div().flex_1())
             .children(this.agreeButtons(`reply-${id}-${i}`, r.agreement, (value, cx) => this.changeNote(note, null, value, cx, i), quiet, t).map((b) => b.text_size(11)))))

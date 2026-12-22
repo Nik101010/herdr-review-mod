@@ -473,6 +473,18 @@ export async function addReply(review, old, reply) {
   }));
 }
 
+// The reply at `index` (oldest first) gets new text, keeping its label; null removes it.
+export async function editReply(review, old, index, reply) {
+  await update(review, replaceSection(old, (raw) => {
+    const re = new RegExp(`(\\*\\*Reply from (?:reviewer|agent)(?: \\((?:agreed|disagreed)\\))?:\\*\\*)[ \\t]*[\\s\\S]*?(?=\\n+${LABEL.slice(2)}|\\s*$)`, "g");
+    const m = [...raw.matchAll(re)][index];
+    if (!m) throw new Error("The reply is gone from the review file.");
+    const end = m.index + m[0].length;
+    if (reply !== null) return `${raw.slice(0, m.index)}${m[1]} ${escape(reply)}${raw.slice(end)}`;
+    return `${raw.slice(0, m.index).replace(/\s*$/, "")}${raw.slice(end) || "\n"}`;
+  }));
+}
+
 export async function deleteNote(review, old) {
   await update(review, replaceSection(old, () => null));
 }
