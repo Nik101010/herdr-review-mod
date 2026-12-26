@@ -49,6 +49,8 @@ const DOTS = ["reviewer", "agent", "closed"];
 const dotOf = (n) => n.status === "closed" ? "closed" : n.by;
 const dotColor = (key, t) => key === "closed" ? t.dim : authorColor(key, t);
 const textOf = (n) => n.note ?? "";
+// Size of a note's text, its replies and its Comment on a card, and of the note editor (px).
+const TEXT = 14;
 // The same note across re-reads of the file (its section's text changes with each reply).
 const noteKey = (n) => [n.project, n.by, n.path, n.from, n.to, n.side, n.code.join("\n"), textOf(n)].join("\0");
 // The filter: groups of values; a note shows unless one of its values is hidden.
@@ -1170,7 +1172,7 @@ export default class ReviewPane {
       .when(full && note.code.length > 0, (el) => el.child(v_flex().px(8).py(6).rounded(6).bg(t.background).overflow_hidden()
         .font_family(settings().font_family ?? "JetBrains Mono").text_size(11).text_color(t.muted)
         .children(note.code.slice(0, 40).map((line, i) => div().whitespace_nowrap().child(`${String((note.from ?? 1) + i).padStart(4)}  ${line}`)))))
-      .child(div().text_color(t.foreground).child(textOf(note) || "—"))
+      .child(div().text_size(TEXT).text_color(t.foreground).child(textOf(note) || "—"))
       // The thread: the reviewer's replies and the agent's; the agent's can be agreed or disagreed
       // with, the reviewer's edited and deleted (their buttons show on hover).
       .children(note.replies.map((r, i) => editing === i ? this.editorCard("Edit reply", t).w_full()
@@ -1185,9 +1187,9 @@ export default class ReviewPane {
           .when(Boolean(r.agreement), (el) => el.child(this.agreementMark(r.agreement, t)))
           .when(r.from === "agent", (el) => el.child(div().flex_1())
             .children(this.agreeButtons(`reply-${id}-${i}`, r.agreement, (value, cx) => this.changeNote(note, null, value, cx, i), quiet, t).map((b) => b.text_size(11)))))
-        .child(div().text_color(t.foreground).child(r.text))))
+        .child(div().text_size(TEXT).text_color(t.foreground).child(r.text))))
       .when(replying, (el) => el.child(this.editorCard("Reply", t).w_full()))
-      .when(Boolean(note.comment), (el) => el.child(div().pt(4).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)))
+      .when(Boolean(note.comment), (el) => el.child(div().pt(4).text_size(TEXT).border_t(1).border_color(t.border).text_color(t.muted).child(note.comment)))
       .when(Boolean(note.posted || note.remote), (el) => el.child(div().text_size(11).text_color(t.dim).truncate()
         .child(["posted", note.posted, note.remote].filter(Boolean).join(" · "))))
       // Agreeing is for the other party's notes; editing and deleting for your own.
@@ -1217,7 +1219,7 @@ export default class ReviewPane {
         .when(ed.category !== c, (el) => el.border_color(t.border).text_color(t.muted).hover((s) => s.bg(t.hover)))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); ed.category = c; ed.state.focus(); cx.notify(); })
         .child(c)))))
-      .child(Textarea.new(ed.state).w_full().px(8).py(6).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
+      .child(Textarea.new(ed.state).w_full().text_size(TEXT).px(8).py(6).rounded(6).border(1).border_color(t.input).bg(t.background).text_color(t.foreground))
       .when(Boolean(ed.error), (el) => el.child(div().text_color(t.blocked).child(ed.error)))
       .child(h_flex().gap(8).items_center().justify_end()
         .child(div().text_color(t.dim).text_size(11).child("⌘↩ save · Esc cancel"))
